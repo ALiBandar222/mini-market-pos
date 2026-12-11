@@ -1,0 +1,715 @@
+/* =================================
+   SETTINGS PAGE
+================================= */
+
+.settings-page {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  min-height: 100%;
+  color: #172554;
+  box-sizing: border-box;
+}
+
+.settings-heading {
+  margin-bottom: 25px;
+}
+
+.settings-heading h1 {
+  font-size: 28px;
+  font-weight: 700;
+  margin-bottom: 7px;
+}
+
+.settings-heading p {
+  color: #475569;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+/* =================================
+   SETTINGS CARD
+================================= */
+
+.settings-card {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  box-sizing: border-box;
+  background: #ffffff;
+  border: 1px solid #cbdff5;
+  border-radius: 12px;
+  padding: 30px;
+  margin: 0 0 22px;
+}
+
+.settings-card-heading {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  margin-bottom: 25px;
+}
+
+.settings-icon {
+  width: 45px;
+  height: 45px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: #e0edff;
+  color: #2563eb;
+}
+
+.settings-card-heading h2 {
+  font-size: 18px;
+  font-weight: 700;
+  color: #172554;
+}
+
+.settings-card-heading p {
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.5;
+  margin-top: 5px;
+}
+
+/* =================================
+   CURRENT EXCHANGE RATE
+================================= */
+
+.current-rate {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 9px;
+  padding: 18px;
+  margin-bottom: 25px;
+}
+
+.current-rate span,
+.current-rate strong {
+  display: block;
+}
+
+.current-rate span {
+  color: #475569;
+  font-size: 13px;
+}
+
+.current-rate strong {
+  color: #1d4ed8;
+  font-size: 23px;
+  font-weight: 700;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+
+/* =================================
+   EXCHANGE RATE FORM
+================================= */
+
+.rate-form {
+  width: 100%;
+  min-width: 0;
+}
+
+.rate-form label {
+  display: block;
+  margin-bottom: 8px;
+  color: #334155;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.rate-form input {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 13px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  color: #172554;
+  background: white;
+  font-size: 15px;
+}
+
+.rate-form input:focus {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+}
+
+.rate-form small {
+  display: block;
+  margin-top: 8px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* =================================
+   BUTTONS
+================================= */
+
+.save-rate-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 44px;
+  margin-top: 20px;
+  padding: 12px 18px;
+  border: none;
+  border-radius: 7px;
+  background: #2563eb;
+  color: white;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.save-rate-btn:hover {
+  background: #1d4ed8;
+}
+
+.save-rate-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.settings-refresh-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  margin-top: 15px;
+  padding: 9px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  color: #334155;
+  background: white;
+  cursor: pointer;
+}
+
+/* =================================
+   STATUS MESSAGES
+================================= */
+
+.settings-success,
+.settings-error {
+  margin-top: 15px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.settings-success {
+  color: #15803d;
+}
+
+.settings-error {
+  color: #dc2626;
+}
+
+.last-updated {
+  margin-top: 20px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* =================================
+   TABLET
+================================= */
+
+@media (max-width: 900px) {
+  .settings-heading h1 {
+    font-size: 25px;
+  }
+
+  .settings-card {
+    max-width: 100%;
+  }
+}
+
+/* =================================
+   MOBILE
+================================= */
+
+@media (max-width: 600px) {
+  .settings-heading h1 {
+    font-size: 23px;
+  }
+
+  .settings-heading p {
+    font-size: 13px;
+  }
+
+  .settings-card {
+    padding: 18px;
+  }
+
+  .settings-card-heading {
+    gap: 11px;
+    margin-bottom: 20px;
+  }
+
+  .settings-card-heading h2 {
+    font-size: 16px;
+  }
+
+  .settings-icon {
+    width: 40px;
+    height: 40px;
+  }
+
+  .current-rate {
+    padding: 15px;
+  }
+
+  .current-rate strong {
+    font-size: 20px;
+  }
+
+  .save-rate-btn {
+    width: 100%;
+  }
+
+  .settings-refresh-btn {
+    width: 100%;
+  }
+}
+
+/* =================================
+   VERY SMALL MOBILE
+================================= */
+
+@media (max-width: 380px) {
+  .settings-card {
+    padding: 14px;
+  }
+
+  .settings-card-heading {
+    align-items: flex-start;
+  }
+
+  .current-rate strong {
+    font-size: 18px;
+  }
+}
+
+/* =================================
+   BACKUP AND RECOVERY
+================================= */
+
+.backup-settings-card {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 0 0 22px;
+  background: #ffffff;
+  border: 1px solid #cbdff5;
+  border-radius: 12px;
+  padding: 30px;
+}
+
+.backup-settings-icon {
+  width: 45px;
+  height: 45px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.backup-info {
+  padding: 15px;
+  border: 1px solid #cbdff5;
+  border-radius: 9px;
+  background: #f8fafc;
+  margin-bottom: 22px;
+}
+
+.backup-info > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.backup-info strong {
+  display: block;
+  margin-top: 9px;
+  color: #172554;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.backup-action-area {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.backup-action-area h3,
+.backup-history-heading h3 {
+  font-size: 15px;
+  color: #172554;
+  font-weight: 700;
+}
+
+.backup-action-area p,
+.backup-history-heading p {
+  margin-top: 5px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.create-backup-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 11px 17px;
+  border: none;
+  border-radius: 7px;
+  background: #15803d;
+  color: white;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.create-backup-btn:hover {
+  background: #166534;
+}
+
+.create-backup-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.backup-history-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 24px;
+  margin-bottom: 15px;
+}
+.backup-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-height: 450px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 8px;
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: #94a3b8 #f1f5f9;
+}
+
+.backup-history-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.backup-history-list::-webkit-scrollbar-track {
+  background: #f1f5f9;
+  border-radius: 10px;
+}
+
+.backup-history-list::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+  border-radius: 10px;
+}
+
+.backup-history-list::-webkit-scrollbar-thumb:hover {
+  background: #64748b;
+}
+
+.backup-history-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  min-width: 0;
+}
+
+.backup-history-icon {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.backup-history-details {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.backup-history-details strong {
+  color: #172554;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.backup-history-details span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #64748b;
+  font-size: 11px;
+}
+
+.backup-history-size {
+  flex-shrink: 0;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.backup-empty {
+  padding: 20px;
+  text-align: center;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.backup-retention-note {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 20px;
+  padding: 14px;
+  background: #eff6ff;
+  border-radius: 8px;
+}
+
+.backup-retention-note strong {
+  color: #1d4ed8;
+  font-size: 13px;
+}
+
+.backup-retention-note span {
+  color: #475569;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@media (max-width: 600px) {
+  .backup-settings-icon {
+    width: 40px;
+    height: 40px;
+  }
+
+  .backup-action-area {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .create-backup-btn {
+    width: 100%;
+  }
+
+  .backup-history-item {
+    flex-wrap: wrap;
+  }
+}
+.verify-backup-btn {
+  min-height: 34px;
+  padding: 7px 12px;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.verify-backup-btn:hover {
+  background: #dbeafe;
+}
+
+.verify-backup-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* =================================
+   TEST RESTORE BUTTON
+================================= */
+
+.restore-backup-btn {
+  min-height: 34px;
+  padding: 7px 12px;
+  border: 1px solid #fed7aa;
+  border-radius: 6px;
+  background: #fff7ed;
+  color: #c2410c;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.restore-backup-btn:hover {
+  background: #ffedd5;
+}
+
+.restore-backup-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+/* =================================
+   SETTINGS LAYOUT IMPROVEMENTS
+================================= */
+
+.settings-page > .settings-card,
+.settings-page > .backup-settings-card {
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
+}
+
+.settings-card,
+.backup-settings-card {
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.025);
+}
+
+.backup-history-item {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.backup-history-heading {
+  width: 100%;
+}
+
+@media (max-width: 600px) {
+  .settings-card,
+  .backup-settings-card {
+    padding: 18px;
+  }
+}
+/* =================================
+   WEEKLY BACKUP GROUPS
+================================= */
+
+.backup-week-group {
+  margin-bottom: 24px;
+}
+
+.backup-week-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 4px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid #dbeafe;
+}
+
+.backup-week-heading h4 {
+  color: #172554;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.backup-week-heading span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.backup-week-count {
+  background: #eff6ff;
+  color: #1d4ed8 !important;
+  padding: 6px 10px;
+  border-radius: 20px;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.backup-week-items {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+/* WEEKLY BACKUP SELECTOR */
+
+.backup-week-selector {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.backup-week-selector label {
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.backup-week-selector select {
+  width: 100%;
+  max-width: 420px;
+  min-height: 42px;
+  padding: 9px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: white;
+  color: #172554;
+  font-size: 13px;
+}
+
+.backup-week-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  color: #172554;
+  font-weight: 600;
+}
+
+.backup-week-items {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (max-width: 600px) {
+  .backup-week-selector {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .backup-week-selector select {
+    max-width: 100%;
+  }
+}

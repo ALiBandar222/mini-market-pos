@@ -1,0 +1,51 @@
+node_modules
+dist
+out
+.DS_Store
+.eslintcache
+*.log*
+
+.env
+.env.*
+!.env.example
+
+# Generated application builds
+release/
+customer-display-publish/
+customer-display-backup/
+
+# Customer display generated files
+customer-display-helper/physical-test/
+customer-display-helper/test-publish/
+customer-display-helper/CustomerDisplayHelper/bin/
+customer-display-helper/CustomerDisplayHelper/obj/
+
+# Printer helper generated files
+printer-helper/PrinterHelper/bin/
+printer-helper/PrinterHelper/obj/
+
+# Generated runtime and backup files
+resources/customer-display/CustomerDisplayHelper.simulation-backup.exe
+**/*.pdb
+
+# Development archives and synthetic test data
+_development-archives/
+_pos-backups/
+scripts/performance/
+
+# Temporary development folders
+.vscode/
+pos-product-pricing-update/
+
+# Database exports and backups
+*.backup
+*.dump
+*.sql
+# Old printer development files
+printer-helper/Program.cs
+printer-helper/Program.working-backup.cs
+printer-helper/PrinterHelper/test.png
+
+# Third-party printer SDK - licensing not verified
+printer-helper/PrinterHelper/SDK/
+resources/printer-helper/printer.sdk.dll

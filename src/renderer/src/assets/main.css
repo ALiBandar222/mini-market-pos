@@ -1,0 +1,58 @@
+
+@import './base.css';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  min-width: 320px;
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  display: block;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: var(--app-background);
+  color: var(--text-primary);
+  font-family: 'Segoe UI', Arial, sans-serif;
+  user-select: none;
+}
+
+#root {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+input,
+textarea,
+select {
+  user-select: text;
+  font-family: inherit;
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+@media (max-width: 768px) {
+  html,
+  body,
+  #root {
+    min-width: 320px;
+  }
+}

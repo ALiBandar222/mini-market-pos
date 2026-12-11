@@ -1,0 +1,83 @@
+
+:root {
+  font-family: 'Segoe UI', Arial, sans-serif;
+  color: #172554;
+  background: #DCEBFA;
+
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+
+  --app-background: #DCEBFA;
+  --surface-white: #FFFFFF;
+  --primary-blue: #2563EB;
+  --primary-dark: #172554;
+  --text-primary: #172554;
+  --text-secondary: #64748B;
+  --border-color: #CBDFF5;
+  --success-color: #16A34A;
+  --warning-color: #D97706;
+  --danger-color: #DC2626;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  width: 100%;
+  min-width: 320px;
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  width: 100%;
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  color: var(--text-primary);
+  background: var(--app-background);
+  font-family: 'Segoe UI', Arial, sans-serif;
+  overflow-x: hidden;
+}
+
+#root {
+  width: 100%;
+  min-height: 100vh;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+input,
+select,
+textarea {
+  max-width: 100%;
+}
+
+img,
+svg {
+  max-width: 100%;
+}
+
+table {
+  border-collapse: collapse;
+}
+
+@media (max-width: 480px) {
+  body {
+    font-size: 14px;
+  }
+}

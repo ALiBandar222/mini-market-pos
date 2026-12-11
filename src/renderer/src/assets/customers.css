@@ -1,0 +1,602 @@
+/* =========================================
+   CUSTOMER ACCOUNTS
+   ========================================= */
+
+.customers-page {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  width: 100%;
+  color: var(--text-primary);
+}
+
+/* PAGE HEADER */
+
+.customers-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.customers-heading h1 {
+  margin: 0 0 6px;
+}
+
+.customers-heading p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+/* BUTTONS */
+
+.customers-refresh,
+.customer-back-button,
+.customer-view-button,
+.customers-primary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 10px 15px;
+  border-radius: 9px;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.customers-primary-button {
+  background: #2563eb;
+  border: 1px solid #2563eb;
+  color: #ffffff;
+}
+
+.customers-primary-button:hover {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+.customers-primary-button:disabled {
+  background: #94a3b8;
+  border-color: #94a3b8;
+  color: #ffffff;
+  cursor: not-allowed;
+}
+
+.customers-refresh,
+.customer-back-button {
+  background: #ffffff;
+  border: 1px solid #94a3b8;
+  color: #1e3a8a;
+}
+
+.customers-refresh:hover,
+.customer-back-button:hover {
+  background: #eff6ff;
+  border-color: #2563eb;
+}
+
+.customer-view-button {
+  min-height: 36px;
+  padding: 7px 11px;
+  background: #eff6ff;
+  border: 1px solid #2563eb;
+  color: #1d4ed8;
+}
+
+.customer-view-button:hover {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+/* SUMMARY CARDS */
+
+.customers-summary-grid,
+.customer-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.customer-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 20px;
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+}
+
+.customer-summary-card svg {
+  color: var(--primary-color);
+}
+
+.customer-summary-card span {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.customer-summary-card strong {
+  font-size: 21px;
+  overflow-wrap: anywhere;
+}
+
+.customer-summary-card.debt strong,
+.debt-text {
+  color: #dc2626;
+}
+
+/* CUSTOMER TOOLBAR AND SEARCH */
+
+.customers-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.customers-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 220px;
+  max-width: 550px;
+  min-height: 48px;
+  padding: 0 13px;
+  background: #ffffff;
+  border: 1px solid #94a3b8;
+  border-radius: 10px;
+}
+
+.customers-search svg {
+  color: #475569;
+  flex-shrink: 0;
+}
+
+.customers-search input {
+  width: 100%;
+  min-width: 0;
+  padding: 12px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #172554;
+  font-size: 15px;
+}
+
+.customers-search input::placeholder {
+  color: #64748b;
+  opacity: 1;
+}
+
+.customers-search:focus-within {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.13);
+}
+
+/* CARDS AND TABLES */
+
+.customers-table-card,
+.customer-form-card {
+  min-width: 0;
+  padding: 20px;
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+}
+
+.customers-table-heading,
+.customer-form-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.customers-table-heading h2,
+.customer-form-card h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.customers-table-heading span {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.customers-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.customers-table {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.customers-table th {
+  padding: 15px 12px;
+  background: #dbeafe;
+  color: #0c37af;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.customers-table td {
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.customers-table tbody tr:hover {
+  background: var(--hover-bg);
+}
+
+.customers-empty {
+  padding: 35px 15px;
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+/* CUSTOMER REGISTRATION FORM */
+
+.customer-form-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.customer-form-card label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.customer-form-card input,
+.customer-form-card textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 11px 12px;
+  background: #ffffff;
+  color: #172554;
+  border: 1px solid #94a3b8;
+  border-radius: 8px;
+  font-size: 14px;
+  outline: none;
+}
+
+.customer-form-card input::placeholder,
+.customer-form-card textarea::placeholder {
+  color: #64748b;
+  opacity: 1;
+}
+
+.customer-form-card textarea {
+  min-height: 75px;
+  resize: vertical;
+}
+
+.customer-form-card input:focus,
+.customer-form-card textarea:focus {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+/* CUSTOMER PROFILE */
+
+.customer-profile-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px;
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+}
+
+.customer-profile-icon {
+  display: grid;
+  place-items: center;
+  width: 55px;
+  height: 55px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--hover-bg);
+  color: var(--primary-color);
+}
+
+.customer-profile-info h2 {
+  margin: 0 0 7px;
+}
+
+.customer-profile-info p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.customer-profile-info small {
+  display: block;
+  margin-top: 8px;
+  color: var(--text-secondary);
+}
+
+/* RECEIPT PAYMENT STATUS */
+
+.customer-status {
+  display: inline-block;
+  padding: 5px 9px;
+  border-radius: 20px;
+  background: var(--hover-bg);
+  font-size: 11px;
+  text-transform: capitalize;
+}
+
+.customer-status.paid {
+  color: #16a34a;
+}
+
+.customer-status.unpaid {
+  color: #dc2626;
+}
+
+.customer-status.partially_paid {
+  color: #d97706;
+}
+
+/* REPAYMENT FORM */
+
+.customer-form-heading button {
+  display: grid;
+  place-items: center;
+  padding: 7px;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  background: var(--hover-bg);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.customer-form-heading button:hover {
+  background: #e2e8f0;
+}
+
+.customer-payment-hint {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* ALERTS */
+
+.customers-alert {
+  padding: 12px 15px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.customers-alert.error {
+  background: rgba(220, 38, 38, 0.1);
+  color: #dc2626;
+}
+
+.customers-alert.success {
+  background: rgba(22, 163, 74, 0.1);
+  color: #16a34a;
+}
+
+/* RESPONSIVE */
+
+@media (max-width: 900px) {
+  .customers-summary-grid,
+  .customer-summary-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .customers-page {
+    gap: 15px;
+  }
+
+  .customers-table-card,
+  .customer-form-card {
+    padding: 13px;
+  }
+
+  .customer-profile-card {
+    padding: 14px;
+  }
+
+  .customers-toolbar {
+    align-items: stretch;
+  }
+
+  .customers-primary-button {
+    width: 100%;
+  }
+}
+.customer-receipt-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* Independent customer and transaction scrolling */
+
+.customers-directory-scroll {
+  max-height: 430px;
+  overflow-y: auto;
+  overflow-x: auto;
+}
+
+.customer-receipts-scroll,
+.customer-payments-scroll {
+  max-height: 360px;
+  overflow-y: auto;
+  overflow-x: auto;
+}
+
+/* Keep table headings visible while scrolling */
+
+.customers-table-scroll thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.customers-table-scroll th {
+  position: sticky;
+  top: 0;
+}
+
+/* Purchase receipt selection */
+
+.customer-receipts-scroll tbody tr {
+  cursor: pointer;
+}
+
+.customer-receipts-scroll tbody tr.customer-selected-receipt {
+  background: #dbeafe;
+}
+
+.customer-receipts-scroll tbody tr.customer-selected-receipt td {
+  border-bottom-color: #93c5fd;
+}
+
+/* Receipt search */
+
+.customer-receipts-heading {
+  flex-wrap: wrap;
+}
+
+.customer-receipt-search {
+  box-sizing: border-box;
+  width: 260px;
+  max-width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: #ffffff;
+  color: #172554;
+  font-size: 13px;
+}
+
+.customer-receipt-search:focus {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+/* Purchase receipt date filters */
+
+.customer-receipt-filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.customer-receipt-filters select,
+.customer-receipt-filters input {
+  min-height: 40px;
+  padding: 8px 11px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #172554;
+  font-size: 13px;
+}
+
+/* Clearly selected purchase receipt */
+
+.customer-receipts-scroll tbody tr.customer-selected-receipt {
+  background: #bfdbfe !important;
+  box-shadow: inset 5px 0 0 #2563eb;
+}
+
+.customer-receipts-scroll tbody tr.customer-selected-receipt td {
+  border-bottom: 1px solid #93c5fd;
+}
+
+.customer-receipts-scroll tbody tr.customer-selected-receipt:hover {
+  background: #bfdbfe !important;
+}
+
+/* =========================================
+   CUSTOMER TRANSACTION TABLE READABILITY
+========================================= */
+
+/* Larger Purchase Receipts text */
+
+.customer-receipts-table th {
+  font-size: 14px;
+  padding: 15px 12px;
+}
+
+.customer-receipts-table td {
+  font-size: 15px;
+  padding: 17px 12px;
+}
+
+/* Larger Credit Payment History text */
+
+.customer-payment-history-table {
+  min-width: 1150px;
+}
+
+.customer-payment-history-table th {
+  font-size: 14px;
+  padding: 15px 12px;
+}
+
+.customer-payment-history-table td {
+  font-size: 14px;
+  padding: 16px 12px;
+}
+
+/* Payment notes */
+
+.customer-payment-history-table .customer-payment-note {
+  min-width: 180px;
+  max-width: 300px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  color: #334155;
+}
+.customer-receipt-toolbar-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.customer-receipt-search {
+  width: 260px;
+  flex-shrink: 0;
+}
+
+.customer-receipt-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

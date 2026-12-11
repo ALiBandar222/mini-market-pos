@@ -1,0 +1,514 @@
+
+/* =================================
+   CASHIERS PAGE
+================================= */
+
+.cashiers-page {
+  width: 100%;
+  min-width: 0;
+  min-height: 100%;
+  color: #172554;
+}
+
+.cashiers-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 15px;
+  margin-bottom: 25px;
+}
+
+.cashiers-heading h1 {
+  font-size: 28px;
+  font-weight: 700;
+  margin-bottom: 7px;
+}
+
+.cashiers-heading p {
+  color: #475569;
+  font-size: 15px;
+}
+
+.add-cashier-btn,
+.cashier-save-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 18px;
+  background: #2563eb;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.add-cashier-btn:hover,
+.cashier-save-btn:hover {
+  background: #1d4ed8;
+}
+
+/* =================================
+   CASHIER STATISTICS
+================================= */
+
+.cashier-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 240px));
+  gap: 18px;
+  margin-bottom: 22px;
+}
+
+.cashier-stat-card {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  min-width: 0;
+  padding: 20px;
+  background: white;
+  border: 1px solid #cbdff5;
+  border-radius: 11px;
+}
+
+.cashier-stat-icon {
+  width: 45px;
+  height: 45px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: #dbeafe;
+  color: #2563eb;
+}
+
+.cashier-stat-icon.active-icon {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.cashier-stat-card span,
+.cashier-stat-card strong {
+  display: block;
+}
+
+.cashier-stat-card span {
+  color: #475569;
+  font-size: 12px;
+}
+
+.cashier-stat-card strong {
+  margin-top: 4px;
+  color: #172554;
+  font-size: 25px;
+}
+
+/* =================================
+   CASHIER TABLE CARD
+================================= */
+
+.cashiers-card {
+  width: 100%;
+  min-width: 0;
+  background: white;
+  border: 1px solid #cbdff5;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.cashiers-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 15px;
+  padding: 20px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.cashiers-toolbar h3 {
+  margin-right: auto;
+  color: #172554;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.cashier-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(100%, 270px);
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  color: #64748b;
+}
+
+.cashier-search input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #172554;
+  font-size: 13px;
+}
+
+.cashier-refresh-btn,
+.cashier-edit-btn,
+.cashier-toggle-btn,
+.cashier-close-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.cashier-refresh-btn {
+  width: 38px;
+  height: 38px;
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+/* =================================
+   RESPONSIVE CASHIER TABLE
+================================= */
+
+.cashier-table-wrapper {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.cashier-table {
+  width: 100%;
+  min-width: 650px;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.cashier-table th {
+  padding: 15px 20px;
+  background: #f1f7ff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.cashier-table td {
+  padding: 16px 20px;
+  border-bottom: 1px solid #e2e8f0;
+  color: #475569;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.cashier-name {
+  color: #172554 !important;
+  font-weight: 600;
+}
+
+/* =================================
+   CASHIER STATUS
+================================= */
+
+.cashier-status {
+  display: inline-block;
+  padding: 5px 10px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cashier-status.active {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.cashier-status.inactive {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+/* =================================
+   CASHIER ACTIONS
+================================= */
+
+.cashier-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.cashier-edit-btn,
+.cashier-toggle-btn {
+  width: 35px;
+  height: 35px;
+}
+
+.cashier-edit-btn {
+  color: #2563eb;
+  background: #eff6ff;
+}
+
+.cashier-toggle-btn {
+  color: #b45309;
+  background: #fef3c7;
+}
+
+/* =================================
+   EMPTY STATE AND MESSAGES
+================================= */
+
+.cashier-empty {
+  min-height: 200px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 20px;
+  color: #64748b;
+  text-align: center;
+}
+
+.cashier-empty strong {
+  color: #334155;
+}
+
+.cashier-empty span {
+  font-size: 13px;
+}
+
+.cashier-error,
+.cashier-success {
+  margin-top: 12px;
+  padding: 0 15px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.cashier-error {
+  color: #dc2626;
+}
+
+.cashier-success {
+  color: #15803d;
+}
+
+/* =================================
+   CASHIER MODAL
+================================= */
+
+.cashier-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.6);
+  overflow-y: auto;
+}
+
+.cashier-modal {
+  width: 100%;
+  max-width: 460px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  padding: 25px;
+  border-radius: 13px;
+  background: white;
+  box-shadow: 0 15px 45px rgba(0, 0, 0, 0.2);
+  margin: auto;
+}
+
+.cashier-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.cashier-modal-header h2 {
+  color: #172554;
+  font-size: 21px;
+}
+
+.cashier-modal-header p {
+  margin-top: 6px;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.cashier-close-btn {
+  width: 38px;
+  height: 38px;
+  color: #475569;
+  background: #f1f5f9;
+}
+
+.cashier-modal label {
+  display: block;
+  margin: 15px 0 7px;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cashier-form-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  color: #172554;
+  background: white;
+  font-size: 14px;
+}
+
+.cashier-form-input:focus {
+  outline: none;
+  border-color: #2563eb;
+}
+
+.cashier-pin-note {
+  margin-top: 8px;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.cashier-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 25px;
+}
+
+.cashier-cancel-btn {
+  padding: 11px 17px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  color: #475569;
+  background: white;
+  cursor: pointer;
+}
+
+.cashier-save-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* =================================
+   TABLET
+================================= */
+
+@media (max-width: 900px) {
+  .cashiers-heading h1 {
+    font-size: 25px;
+  }
+
+  .cashiers-toolbar {
+    padding: 16px;
+  }
+
+  .cashier-table th,
+  .cashier-table td {
+    padding: 13px 15px;
+  }
+}
+
+/* =================================
+   MOBILE
+================================= */
+
+@media (max-width: 600px) {
+  .cashiers-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .cashiers-heading h1 {
+    font-size: 23px;
+  }
+
+  .cashiers-heading p {
+    font-size: 13px;
+  }
+
+  .add-cashier-btn {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .cashier-stats {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .cashier-stat-card {
+    padding: 16px;
+  }
+
+  .cashiers-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 12px;
+    padding: 15px;
+  }
+
+  .cashiers-toolbar h3 {
+    margin-right: 0;
+  }
+
+  .cashier-search {
+    width: 100%;
+  }
+
+  .cashier-refresh-btn {
+    align-self: flex-end;
+  }
+
+  .cashier-modal {
+    padding: 20px;
+  }
+
+  .cashier-modal-header h2 {
+    font-size: 19px;
+  }
+
+  .cashier-modal-actions {
+    flex-direction: column-reverse;
+  }
+
+  .cashier-modal-actions button {
+    width: 100%;
+    min-height: 45px;
+  }
+}
+
+/* =================================
+   VERY SMALL MOBILE
+================================= */
+
+@media (max-width: 380px) {
+  .cashier-modal {
+    padding: 16px;
+  }
+
+  .cashier-stat-card {
+    gap: 10px;
+  }
+}
