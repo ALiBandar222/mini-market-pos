@@ -5,6 +5,7 @@ import {
   voidExpense,
   getExpenseAuditHistory
 } from './expenses'
+import { previewDataCleanup } from './dataCleanup'
 import { app, shell, BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'path'
 import { writeFile } from 'node:fs/promises'
@@ -556,6 +557,19 @@ app.whenReady().then(async () => {
     app.quit()
     return
   }
+
+  // ============================================
+  // TEMPORARY: Historical Data Cleanup Preview
+  // ============================================
+  try {
+    const cleanupPreview = await previewDataCleanup('2026-12-08')
+    console.log('===== DATA CLEANUP PREVIEW =====')
+    console.log(JSON.stringify(cleanupPreview, null, 2))
+    console.log('================================')
+  } catch (error) {
+    console.error('DATA CLEANUP PREVIEW FAILED:', error)
+  }
+  // ============================================
 
   // Check whether an Admin account exists
   ipcMain.handle('auth:has-admin', async () => {
