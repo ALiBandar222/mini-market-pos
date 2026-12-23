@@ -9,6 +9,28 @@ export interface DataCleanupPreview {
     protectedRecentActivity: number
     other: number
   }
+
+  dependencies: {
+    saleItems: number
+    payments: number
+    directCashMovements: number
+    customerDebtPayments: number
+    saleAuditLogs: number
+    productBatchMovements: number
+    debtRelatedCashMovements: number
+    uniqueCashMovements: number
+    customerDebtPaymentAudits: number
+    linkedExpenses: number
+    fifoAllocations: number
+    fifoActiveBatchAllocations: number
+    offerSnapshots: number
+    offerComponentSnapshots: number
+    offerFifoAllocations: number
+    offerActiveBatchAllocations: number
+    offerCorrectionLines: number
+    offerCorrectionAllocations: number
+  }
+
   batches: {
     total: number
     emptyCandidates: number
@@ -147,6 +169,26 @@ export async function previewDataCleanup(cutoffDate: string): Promise<DataCleanu
       ON ps.sale_id = s.id
 
     WHERE s.created_at < $1::date
+  ),
+
+  candidate_sales AS MATERIALIZED (
+    SELECT id
+    FROM classified_sales
+    WHERE cleanup_status = 'candidate'
+  ),
+
+  candidate_sale_items AS MATERIALIZED (
+    SELECT si.id
+    FROM sale_items si
+    JOIN candidate_sales cs
+      ON cs.id = si.sale_id
+  ),
+
+  candidate_fifo_allocations AS MATERIALIZED (
+    SELECT a.id, a.batch_id
+    FROM sale_batch_allocations a
+    JOIN candidate_sale_items csi
+      ON csi.id = a.sale_item_id
   )
 
   SELECT
@@ -164,10 +206,199 @@ export async function previewDataCleanup(cutoffDate: string): Promise<DataCleanu
       WHERE cleanup_status = 'recent_activity'
     )::int AS protected_recent_activity,
 
-    COUNT(*) FILTER (
-      WHERE cleanup_status = 'other'
-    )::int AS other
+COUNT(*) FILTER (
+  WHERE cleanup_status = 'other'
+)::int AS other,
 
+(
+  SELECT COUNT(*)::int
+  FROM candidate_sale_items
+) AS candidate_sale_items,
+
+(
+  SELECT COUNT(*)::int
+  FROM payments p
+  JOIN classified_sales cs ON cs.id = p.sale_id
+  WHERE cs.cleanup_status = 'candidate'
+) AS candidate_payments,
+
+(
+  SELECT COUNT(*)::int
+  FROM cash_movements cm
+  JOIN classified_sales cs ON cs.id = cm.sale_id
+  WHERE cs.cleanup_status = 'candidate'
+) AS candidate_direct_cash_movements,
+
+(
+  SELECT COUNT(*)::int
+  FROM customer_debt_payments cdp
+  JOIN classified_sales cs ON cs.id = cdp.sale_id
+  WHERE cs.cleanup_status = 'candidate'
+) AS candidate_debt_payments,
+
+(
+  SELECT COUNT(*)::int
+  FROM sale_audit_logs sal
+  JOIN classified_sales cs ON cs.id = sal.sale_id
+  WHERE cs.cleanup_status = 'candidate'
+) AS candidate_sale_audit_logs,
+
+(
+  SELECT COUNT(*)::int
+  FROM product_batch_movements pbm
+  JOIN classified_sales cs ON cs.id = pbm.sale_id
+  WHERE cs.cleanup_status = 'candidate'
+) AS candidate_batch_movements,
+
+(
+  SELECT COUNT(*)::int
+  FROM cash_movements cm
+  JOIN customer_debt_payments cdp
+    ON cdp.id = cm.customer_debt_payment_id
+  JOIN classified_sales cs
+    ON cs.id = cdp.sale_id
+  WHERE cs.cleanup_status = 'candidate'
+) AS candidate_debt_cash_movements,
+
+(
+  SELECT COUNT(*)::int
+  FROM cash_movements cm
+  WHERE EXISTS (
+    SELECT 1
+    FROM classified_sales cs
+    WHERE cs.id = cm.sale_id
+      AND cs.cleanup_status = 'candidate'
+  )
+  OR EXISTS (
+    SELECT 1
+    FROM customer_debt_payments cdp
+    JOIN classified_sales cs
+      ON cs.id = cdp.sale_id
+    WHERE cdp.id = cm.customer_debt_payment_id
+      AND cs.cleanup_status = 'candidate'
+  )
+) AS candidate_unique_cash_movements,
+
+(
+  SELECT COUNT(*)::int
+  FROM customer_debt_payment_audit cdpa
+  JOIN customer_debt_payments cdp
+    ON cdp.id = cdpa.customer_debt_payment_id
+  JOIN classified_sales cs
+    ON cs.id = cdp.sale_id
+  WHERE cs.cleanup_status = 'candidate'
+) AS candidate_debt_payment_audits,
+
+(
+  SELECT COUNT(*)::int
+  FROM expenses e
+  JOIN cash_movements cm
+    ON cm.id = e.cash_movement_id
+  WHERE EXISTS (
+    SELECT 1
+    FROM classified_sales cs
+    WHERE cs.id = cm.sale_id
+      AND cs.cleanup_status = 'candidate'
+  )
+  OR EXISTS (
+    SELECT 1
+    FROM customer_debt_payments cdp
+    JOIN classified_sales cs
+      ON cs.id = cdp.sale_id
+    WHERE cdp.id = cm.customer_debt_payment_id
+      AND cs.cleanup_status = 'candidate'
+  )
+) AS linked_expenses,
+
+(
+  SELECT COUNT(*)::int
+  FROM candidate_fifo_allocations
+) AS candidate_fifo_allocations,
+
+(
+  SELECT COUNT(*)::int
+  FROM candidate_fifo_allocations a
+  JOIN product_batches b ON b.id = a.batch_id
+  WHERE b.remaining_quantity > 0
+) AS candidate_fifo_active_batch_allocations,
+
+(
+  SELECT COUNT(*)::int
+  FROM sale_offer_snapshots os
+  JOIN sale_items si ON si.id = os.sale_item_id
+  JOIN classified_sales cs ON cs.id = si.sale_id
+  WHERE cs.cleanup_status = 'candidate'
+) AS candidate_offer_snapshots,
+
+(
+  SELECT COUNT(*)::int
+  FROM sale_offer_component_snapshots ocs
+  JOIN sale_offer_snapshots os
+    ON os.id = ocs.snapshot_id
+  JOIN sale_items si ON si.id = os.sale_item_id
+  JOIN classified_sales cs ON cs.id = si.sale_id
+  WHERE cs.cleanup_status = 'candidate'
+) AS candidate_offer_component_snapshots,
+
+(
+  SELECT COUNT(*)::int
+  FROM sale_offer_component_allocations a
+  JOIN sale_offer_component_snapshots ocs
+    ON ocs.id = a.component_snapshot_id
+  JOIN sale_offer_snapshots os
+    ON os.id = ocs.snapshot_id
+  JOIN sale_items si ON si.id = os.sale_item_id
+  JOIN classified_sales cs ON cs.id = si.sale_id
+  WHERE cs.cleanup_status = 'candidate'
+) AS candidate_offer_fifo_allocations,
+
+(
+  SELECT COUNT(*)::int
+  FROM sale_offer_component_allocations a
+  JOIN sale_offer_component_snapshots ocs
+    ON ocs.id = a.component_snapshot_id
+  JOIN sale_offer_snapshots os
+    ON os.id = ocs.snapshot_id
+  JOIN sale_items si ON si.id = os.sale_item_id
+  JOIN classified_sales cs ON cs.id = si.sale_id
+  JOIN product_batches b ON b.id = a.batch_id
+  WHERE cs.cleanup_status = 'candidate'
+    AND b.remaining_quantity > 0
+) AS candidate_offer_active_batch_allocations,
+
+(
+  SELECT COUNT(*)::int
+  FROM sale_offer_correction_lines cl
+  JOIN sale_items si
+    ON si.id = cl.sale_item_id
+  JOIN sale_audit_logs sal
+    ON sal.id = cl.sale_audit_log_id
+  WHERE si.sale_id IN (
+    SELECT id FROM candidate_sales
+  )
+  AND sal.sale_id IN (
+    SELECT id FROM candidate_sales
+  )
+) AS candidate_offer_correction_lines,
+
+(
+  SELECT COUNT(*)::int
+  FROM sale_offer_correction_allocations a
+  JOIN sale_offer_component_snapshots ocs
+    ON ocs.id = a.component_snapshot_id
+  JOIN sale_offer_snapshots os
+    ON os.id = ocs.snapshot_id
+  JOIN sale_items si
+    ON si.id = os.sale_item_id
+  JOIN sale_audit_logs sal
+    ON sal.id = a.sale_audit_log_id
+  WHERE si.sale_id IN (
+    SELECT id FROM candidate_sales
+  )
+  AND sal.sale_id IN (
+    SELECT id FROM candidate_sales
+  )
+) AS candidate_offer_correction_allocations
   FROM classified_sales
   `,
       [cutoffDate]
@@ -290,6 +521,27 @@ export async function previewDataCleanup(cutoffDate: string): Promise<DataCleanu
         protectedRecentActivity: sales.protected_recent_activity,
         other: sales.other
       },
+      dependencies: {
+        saleItems: sales.candidate_sale_items,
+        payments: sales.candidate_payments,
+        directCashMovements: sales.candidate_direct_cash_movements,
+        customerDebtPayments: sales.candidate_debt_payments,
+        saleAuditLogs: sales.candidate_sale_audit_logs,
+        productBatchMovements: sales.candidate_batch_movements,
+        debtRelatedCashMovements: sales.candidate_debt_cash_movements,
+        uniqueCashMovements: sales.candidate_unique_cash_movements,
+        customerDebtPaymentAudits: sales.candidate_debt_payment_audits,
+        linkedExpenses: sales.linked_expenses,
+        fifoAllocations: sales.candidate_fifo_allocations,
+        fifoActiveBatchAllocations: sales.candidate_fifo_active_batch_allocations,
+        offerSnapshots: sales.candidate_offer_snapshots,
+        offerComponentSnapshots: sales.candidate_offer_component_snapshots,
+        offerFifoAllocations: sales.candidate_offer_fifo_allocations,
+        offerActiveBatchAllocations: sales.candidate_offer_active_batch_allocations,
+        offerCorrectionLines: sales.candidate_offer_correction_lines,
+        offerCorrectionAllocations: sales.candidate_offer_correction_allocations
+      },
+
       batches: {
         total: batches.total,
         emptyCandidates: batches.empty_candidates,
