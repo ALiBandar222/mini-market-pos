@@ -537,18 +537,94 @@ export async function adjustStock(
   }
 }
 
-// Get stock movement history
+// Get stock movement history, including completed historical archives.
 export async function getStockHistory(productId?: string): Promise<StockMovement[]> {
   const result = await pool.query(
-    `SELECT
-     sm.*,
-     p.name AS product_name,
-     u.full_name AS user_name
-   FROM stock_movements sm
-   JOIN products p ON p.id = sm.product_id
-   LEFT JOIN users u ON u.id = sm.user_id
-   WHERE ($1::BIGINT IS NULL OR sm.product_id = $1)
-   ORDER BY sm.created_at DESC, sm.id DESC`,
+    `WITH combined_stock_history AS (
+      SELECT
+        sm.id::text AS id,
+        sm.product_id,
+        sm.user_id,
+        sm.movement_type,
+        sm.quantity_change,
+        sm.quantity_before,
+        sm.quantity_after,
+        sm.reason,
+        sm.created_at,
+        sm.id AS movement_order_id
+
+      FROM stock_movements sm
+
+      WHERE (
+        $1::BIGINT IS NULL
+        OR sm.product_id = $1
+      )
+
+      UNION ALL
+
+      SELECT
+        'archive-' || asm.id::text AS id,
+        asm.product_id,
+        NULL::bigint AS user_id,
+        'archived_summary'::varchar AS movement_type,
+        asm.quantity_change,
+        asm.quantity_before,
+        asm.quantity_after,
+
+        CONCAT(
+          'Historical cleanup summary: ',
+          asm.original_record_count,
+          ' movements from ',
+          TO_CHAR(
+            asm.first_movement_at AT TIME ZONE 'Asia/Beirut',
+            'YYYY-MM-DD HH24:MI:SS'
+          ),
+          ' to ',
+          TO_CHAR(
+            asm.last_movement_at AT TIME ZONE 'Asia/Beirut',
+            'YYYY-MM-DD HH24:MI:SS'
+          )
+        ) AS reason,
+
+        asm.first_movement_at AS created_at,
+        asm.first_movement_id AS movement_order_id
+
+      FROM archived_stock_movements asm
+
+      JOIN data_cleanup_runs dcr
+        ON dcr.id = asm.cleanup_run_id
+
+      WHERE dcr.status = 'completed'
+        AND (
+          $1::BIGINT IS NULL
+          OR asm.product_id = $1
+        )
+    )
+
+    SELECT
+      sm.id,
+      sm.product_id,
+      p.name AS product_name,
+      sm.user_id,
+      u.full_name AS user_name,
+      sm.movement_type,
+      sm.quantity_change,
+      sm.quantity_before,
+      sm.quantity_after,
+      sm.reason,
+      sm.created_at
+
+    FROM combined_stock_history sm
+
+    JOIN products p
+      ON p.id = sm.product_id
+
+    LEFT JOIN users u
+      ON u.id = sm.user_id
+
+    ORDER BY
+      sm.created_at DESC,
+      sm.movement_order_id DESC`,
     [productId || null]
   )
 

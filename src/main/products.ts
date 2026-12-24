@@ -181,33 +181,77 @@ export async function getProductHistory(productId: string): Promise<{
          pb.original_quantity,
          pb.remaining_quantity,
           
-COALESCE((
-  SELECT -SUM(pbm.quantity_change)
-  FROM product_batch_movements pbm
-          WHERE pbm.batch_id = pb.id
-            AND pbm.movement_type IN (
-              'sale',
-              'sale_correction',
-              'voided_sale'
-            )
-        ), 0)
-        +
-        COALESCE((
-          SELECT SUM(sba.quantity)
-          FROM sale_batch_allocations sba
-          JOIN sale_items si ON si.id = sba.sale_item_id
-          JOIN sales s ON s.id = si.sale_id
-          WHERE sba.batch_id = pb.id
-            AND s.payment_status <> 'voided'
-            AND NOT EXISTS (
-              SELECT 1
-              FROM product_batch_movements pbm
-              WHERE pbm.batch_id = sba.batch_id
-                AND pbm.sale_id = si.sale_id
-                AND pbm.movement_type IN ('sale', 'sale_correction')
-            )
-        ), 0) AS sold_quantity,
+        (
+          COALESCE((
+            SELECT SUM(a.quantity)
+            FROM sale_batch_allocations a
+            JOIN sale_items si
+              ON si.id = a.sale_item_id
+            JOIN sales s
+              ON s.id = si.sale_id
+            WHERE a.batch_id = pb.id
+              AND s.payment_status IN (
+                'paid',
+                'unpaid',
+                'partially_paid'
+              )
+          ), 0)
 
+          +
+
+          COALESCE((
+            SELECT SUM(a.quantity)
+            FROM sale_offer_component_allocations a
+            JOIN sale_offer_component_snapshots ocs
+              ON ocs.id = a.component_snapshot_id
+            JOIN sale_offer_snapshots os
+              ON os.id = ocs.snapshot_id
+            JOIN sale_items si
+              ON si.id = os.sale_item_id
+            JOIN sales s
+              ON s.id = si.sale_id
+            WHERE a.batch_id = pb.id
+              AND s.payment_status IN (
+                'paid',
+                'unpaid',
+                'partially_paid'
+              )
+          ), 0)
+
+          -
+
+          COALESCE((
+            SELECT SUM(a.quantity_change)
+            FROM sale_offer_correction_allocations a
+            JOIN sale_audit_logs sal
+              ON sal.id = a.sale_audit_log_id
+            JOIN sales s
+              ON s.id = sal.sale_id
+            WHERE a.batch_id = pb.id
+              AND s.payment_status IN (
+                'paid',
+                'unpaid',
+                'partially_paid'
+              )
+          ), 0)
+
+          +
+
+          COALESCE((
+            SELECT SUM(
+              abm.quantity_removed -
+              abm.quantity_restored
+            )
+            FROM archived_batch_movements abm
+            JOIN data_cleanup_runs dcr
+              ON dcr.id = abm.cleanup_run_id
+            WHERE abm.original_batch_id = pb.id
+              AND abm.source_kind = 'standard_sale_allocation'
+              AND abm.movement_type = 'sale'
+              AND dcr.status = 'completed'
+          ), 0)
+
+        ) AS sold_quantity,
 
           COALESCE((
   SELECT SUM(smba.quantity)

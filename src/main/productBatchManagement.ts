@@ -162,16 +162,77 @@ export async function getProductBatches(
         pb.original_quantity,
         pb.remaining_quantity,
 
-        COALESCE((
-          SELECT -SUM(pbm.quantity_change)
-          FROM product_batch_movements pbm
-          WHERE pbm.batch_id = pb.id
-            AND pbm.movement_type IN (
-              'sale',
-              'sale_correction',
-              'voided_sale'
-            )
-        ), 0) AS sold_quantity,
+(
+  COALESCE((
+    SELECT SUM(a.quantity)
+    FROM sale_batch_allocations a
+    JOIN sale_items si
+      ON si.id = a.sale_item_id
+    JOIN sales s
+      ON s.id = si.sale_id
+    WHERE a.batch_id = pb.id
+      AND s.payment_status IN (
+        'paid',
+        'unpaid',
+        'partially_paid'
+      )
+  ), 0)
+
+  +
+
+  COALESCE((
+    SELECT SUM(a.quantity)
+    FROM sale_offer_component_allocations a
+    JOIN sale_offer_component_snapshots ocs
+      ON ocs.id = a.component_snapshot_id
+    JOIN sale_offer_snapshots os
+      ON os.id = ocs.snapshot_id
+    JOIN sale_items si
+      ON si.id = os.sale_item_id
+    JOIN sales s
+      ON s.id = si.sale_id
+    WHERE a.batch_id = pb.id
+      AND s.payment_status IN (
+        'paid',
+        'unpaid',
+        'partially_paid'
+      )
+  ), 0)
+
+  -
+
+  COALESCE((
+    SELECT SUM(a.quantity_change)
+    FROM sale_offer_correction_allocations a
+    JOIN sale_audit_logs sal
+      ON sal.id = a.sale_audit_log_id
+    JOIN sales s
+      ON s.id = sal.sale_id
+    WHERE a.batch_id = pb.id
+      AND s.payment_status IN (
+        'paid',
+        'unpaid',
+        'partially_paid'
+      )
+  ), 0)
+
+  +
+
+  COALESCE((
+    SELECT SUM(
+      abm.quantity_removed -
+      abm.quantity_restored
+    )
+    FROM archived_batch_movements abm
+    JOIN data_cleanup_runs dcr
+      ON dcr.id = abm.cleanup_run_id
+    WHERE abm.original_batch_id = pb.id
+      AND abm.source_kind = 'standard_sale_allocation'
+      AND abm.movement_type = 'sale'
+      AND dcr.status = 'completed'
+  ), 0)
+
+) AS sold_quantity,
 
         pb.unit_cost_lbp,
       pb.received_at,
@@ -2349,9 +2410,20 @@ export async function getBatchAuditHistory(
   const endAt = endDate.toISOString()
 
   const batchResult = await pool.query(
-    `SELECT id, product_id
-     FROM product_batches
-     WHERE id = $1`,
+    `SELECT 1
+   FROM product_batches
+   WHERE id = $1
+
+   UNION ALL
+
+   SELECT 1
+   FROM archived_batch_movements abm
+   JOIN data_cleanup_runs dcr
+     ON dcr.id = abm.cleanup_run_id
+   WHERE abm.original_batch_id = $1
+     AND dcr.status = 'completed'
+
+   LIMIT 1`,
     [batchId]
   )
 
@@ -2620,39 +2692,457 @@ AND sm.created_at < $3::timestamptz`,
       [batchId, startAt, endAt]
     ),
 
-    // Sales consuming this batch
+    // Archived legacy FIFO sales summaries
     pool.query(
       `SELECT
-         'sale'::text AS event_type,
-         sba.id::text AS id,
-         sba.created_at,
-         sba.quantity::numeric AS quantity,
+         'archived_summary'::text AS event_type,
+         'archive-' || abm.id::text AS id,
+
+         abm.first_movement_at AS created_at,
+
+         abm.quantity_removed::numeric AS quantity,
+         abm.net_quantity_change::numeric AS quantity_change,
+
          NULL::numeric AS previous_quantity,
          NULL::numeric AS new_quantity,
-         sba.unit_cost_lbp::numeric AS unit_cost_lbp,
+
+         CASE
+           WHEN abm.quantity_removed > 0
+             AND abm.removed_cost_lbp IS NOT NULL
+           THEN abm.removed_cost_lbp / abm.quantity_removed
+           ELSE NULL
+         END::numeric AS unit_cost_lbp,
+
+         NULL::numeric AS previous_cost_lbp,
+         NULL::numeric AS new_cost_lbp,
+
+         abm.supplier_name,
+         abm.invoice_number,
+
+         NULL::text AS receipt_number,
+         NULL::text AS cashier_name,
+         NULL::text AS admin_name,
+
+         CONCAT(
+           'Historical FIFO summary: ',
+           abm.original_record_count,
+           ' allocations. Period: ',
+           TO_CHAR(
+             abm.first_movement_at AT TIME ZONE 'Asia/Beirut',
+             'YYYY-MM-DD HH24:MI:SS'
+           ),
+           ' to ',
+           TO_CHAR(
+             abm.last_movement_at AT TIME ZONE 'Asia/Beirut',
+             'YYYY-MM-DD HH24:MI:SS'
+           ),
+           '. Total historical cost (LBP): ',
+           COALESCE(abm.removed_cost_lbp::text, 'Unknown')
+         ) AS reason,
+
+         NULL::text AS related_batch_id
+
+       FROM archived_batch_movements abm
+
+       JOIN data_cleanup_runs dcr
+         ON dcr.id = abm.cleanup_run_id
+
+       WHERE abm.original_batch_id = $1
+         AND dcr.status = 'completed'
+         AND abm.source_kind = 'standard_sale_allocation'
+         AND abm.movement_type = 'sale'
+         AND abm.first_movement_at >= $2::timestamptz
+         AND abm.last_movement_at < $3::timestamptz`,
+      [batchId, startAt, endAt]
+    ),
+    // Legacy FIFO sales and receipt corrections
+    pool.query(
+      `WITH relevant_sales AS MATERIALIZED (
+         SELECT si.sale_id
+         FROM sale_batch_allocations a
+         JOIN sale_items si
+           ON si.id = a.sale_item_id
+         WHERE a.batch_id = $1
+
+         UNION
+
+         SELECT pbm.sale_id
+         FROM product_batch_movements pbm
+         WHERE pbm.batch_id = $1
+           AND pbm.sale_id IS NOT NULL
+
+         UNION
+
+         SELECT sal.sale_id
+         FROM sale_audit_logs sal
+         CROSS JOIN LATERAL jsonb_array_elements(
+           CASE
+             WHEN jsonb_typeof(
+               sal.old_data::jsonb->'fifoAllocations'
+             ) = 'array'
+             THEN sal.old_data::jsonb->'fifoAllocations'
+             ELSE '[]'::jsonb
+           END
+         ) AS a(value)
+         WHERE a.value->>'batch_id' = $1::text
+       ),
+
+       correction_audits AS MATERIALIZED (
+         SELECT
+           sal.id AS audit_id,
+           sal.sale_id,
+           sal.created_at,
+           sal.admin_id AS corrected_by,
+           sal.old_data::jsonb AS old_data,
+           sal.new_data::jsonb AS new_data,
+
+           ROW_NUMBER() OVER (
+             PARTITION BY sal.sale_id
+             ORDER BY sal.created_at, sal.id
+           ) AS audit_position,
+
+           LEAD(sal.id) OVER (
+             PARTITION BY sal.sale_id
+             ORDER BY sal.created_at, sal.id
+           ) AS next_audit_id
+
+         FROM sale_audit_logs sal
+         JOIN relevant_sales rs
+           ON rs.sale_id = sal.sale_id
+
+         WHERE jsonb_typeof(
+           sal.old_data::jsonb->'fifoAllocations'
+         ) = 'array'
+
+           AND jsonb_typeof(
+             sal.new_data::jsonb->'items'
+           ) = 'array'
+       ),
+
+       old_allocations AS MATERIALIZED (
+         SELECT
+           ca.audit_id,
+           ca.sale_id,
+
+           SUM(
+             (a.value->>'quantity')::numeric
+           ) AS quantity
+
+         FROM correction_audits ca
+
+         CROSS JOIN LATERAL jsonb_array_elements(
+           ca.old_data->'fifoAllocations'
+         ) AS a(value)
+
+         WHERE a.value->>'batch_id' = $1::text
+
+         GROUP BY
+           ca.audit_id,
+           ca.sale_id
+       ),
+
+       new_allocations AS MATERIALIZED (
+         SELECT
+           ca.audit_id,
+           ca.sale_id,
+
+           SUM(
+             (a.value->>'quantity')::numeric
+           ) AS quantity
+
+         FROM correction_audits ca
+
+         CROSS JOIN LATERAL jsonb_array_elements(
+           ca.new_data->'items'
+         ) AS i(value)
+
+         CROSS JOIN LATERAL jsonb_array_elements(
+           CASE
+             WHEN jsonb_typeof(
+               i.value->'allocations'
+             ) = 'array'
+             THEN i.value->'allocations'
+             ELSE '[]'::jsonb
+           END
+         ) AS a(value)
+
+         WHERE a.value->>'batchId' = $1::text
+           AND i.value->>'offerId' IS NULL
+
+         GROUP BY
+           ca.audit_id,
+           ca.sale_id
+       ),
+
+       current_allocations AS MATERIALIZED (
+         SELECT
+           si.sale_id,
+           SUM(a.quantity) AS quantity,
+
+           CASE
+             WHEN COUNT(a.unit_cost_lbp) = COUNT(*)
+               AND SUM(a.quantity) > 0
+             THEN SUM(
+               a.quantity * a.unit_cost_lbp
+             ) / SUM(a.quantity)
+             ELSE NULL
+           END AS unit_cost_lbp
+
+         FROM sale_batch_allocations a
+
+         JOIN sale_items si
+           ON si.id = a.sale_item_id
+
+         WHERE a.batch_id = $1
+
+         GROUP BY si.sale_id
+       ),
+
+       offer_pairs AS MATERIALIZED (
+         SELECT si.sale_id
+
+         FROM sale_offer_component_allocations a
+
+         JOIN sale_offer_component_snapshots ocs
+           ON ocs.id = a.component_snapshot_id
+
+         JOIN sale_offer_snapshots os
+           ON os.id = ocs.snapshot_id
+
+         JOIN sale_items si
+           ON si.id = os.sale_item_id
+
+         WHERE a.batch_id = $1
+
+         UNION
+
+         SELECT sal.sale_id
+
+         FROM sale_offer_correction_allocations a
+
+         JOIN sale_audit_logs sal
+           ON sal.id = a.sale_audit_log_id
+
+         WHERE a.batch_id = $1
+       ),
+
+       original_sale_events AS MATERIALIZED (
+         SELECT
+           'legacy-original-sale-' ||
+             s.id::text || '-' || $1::text AS id,
+
+           'sale'::text AS event_type,
+           s.id AS sale_id,
+           s.created_at,
+           -oa.quantity AS quantity_change,
+           NULL::numeric AS unit_cost_lbp,
+           NULL::bigint AS admin_id,
+
+           'Legacy original sale reconstructed from first correction audit'
+             AS reason
+
+         FROM correction_audits ca
+
+         JOIN old_allocations oa
+           ON oa.audit_id = ca.audit_id
+
+         JOIN sales s
+           ON s.id = ca.sale_id
+
+         WHERE ca.audit_position = 1
+           AND oa.quantity > 0
+
+           AND NOT EXISTS (
+             SELECT 1
+             FROM offer_pairs op
+             WHERE op.sale_id = s.id
+           )
+
+           AND NOT EXISTS (
+             SELECT 1
+             FROM product_batch_movements pbm
+             WHERE pbm.batch_id = $1
+               AND pbm.sale_id = s.id
+               AND pbm.movement_type = 'sale'
+           )
+
+         UNION ALL
+
+         SELECT
+           'legacy-original-sale-' ||
+             s.id::text || '-' || $1::text AS id,
+
+           'sale'::text AS event_type,
+           s.id AS sale_id,
+           s.created_at,
+           -cf.quantity AS quantity_change,
+           cf.unit_cost_lbp,
+           NULL::bigint AS admin_id,
+
+           'Legacy FIFO sale allocation' AS reason
+
+         FROM current_allocations cf
+
+         JOIN sales s
+           ON s.id = cf.sale_id
+
+         WHERE cf.quantity > 0
+
+           AND NOT EXISTS (
+             SELECT 1
+             FROM correction_audits ca
+             WHERE ca.sale_id = s.id
+           )
+
+           AND NOT EXISTS (
+             SELECT 1
+             FROM offer_pairs op
+             WHERE op.sale_id = s.id
+           )
+
+           AND NOT EXISTS (
+             SELECT 1
+             FROM product_batch_movements pbm
+             WHERE pbm.batch_id = $1
+               AND pbm.sale_id = s.id
+               AND pbm.movement_type IN (
+                 'sale',
+                 'sale_correction'
+               )
+           )
+       ),
+
+       correction_comparison AS MATERIALIZED (
+         SELECT
+           ca.audit_id,
+           ca.sale_id,
+           ca.created_at,
+           ca.corrected_by,
+
+           COALESCE(oa.quantity, 0)
+             AS old_quantity,
+
+           COALESCE(na.quantity, 0)
+             AS snapshot_new_quantity,
+
+           CASE
+             WHEN ca.next_audit_id IS NOT NULL
+             THEN COALESCE(next_oa.quantity, 0)
+             ELSE COALESCE(cf.quantity, 0)
+           END AS corroborated_new_quantity
+
+         FROM correction_audits ca
+
+         LEFT JOIN old_allocations oa
+           ON oa.audit_id = ca.audit_id
+
+         LEFT JOIN new_allocations na
+           ON na.audit_id = ca.audit_id
+
+         LEFT JOIN old_allocations next_oa
+           ON next_oa.audit_id = ca.next_audit_id
+
+         LEFT JOIN current_allocations cf
+           ON cf.sale_id = ca.sale_id
+
+         WHERE NOT EXISTS (
+           SELECT 1
+           FROM offer_pairs op
+           WHERE op.sale_id = ca.sale_id
+         )
+       ),
+
+       legacy_correction_events AS MATERIALIZED (
+         SELECT
+           'legacy-correction-' ||
+             cc.audit_id::text || '-' ||
+             $1::text AS id,
+
+           'sale_correction'::text AS event_type,
+           cc.sale_id,
+           cc.created_at,
+
+           cc.old_quantity -
+             cc.corroborated_new_quantity
+               AS quantity_change,
+
+           NULL::numeric AS unit_cost_lbp,
+           cc.corrected_by AS admin_id,
+
+           'Legacy receipt correction reconstructed from corroborated FIFO audit snapshots'
+             AS reason
+
+         FROM correction_comparison cc
+
+         WHERE cc.snapshot_new_quantity =
+               cc.corroborated_new_quantity
+
+           AND cc.old_quantity <>
+               cc.corroborated_new_quantity
+
+           AND NOT EXISTS (
+             SELECT 1
+             FROM product_batch_movements pbm
+             WHERE pbm.batch_id = $1
+               AND pbm.sale_id = cc.sale_id
+               AND pbm.movement_type =
+                   'sale_correction'
+               AND pbm.created_at = cc.created_at
+           )
+       ),
+
+       reconstructed_events AS (
+         SELECT *
+         FROM original_sale_events
+
+         UNION ALL
+
+         SELECT *
+         FROM legacy_correction_events
+       )
+
+       SELECT
+         re.event_type,
+         re.id,
+         re.created_at,
+
+         ABS(re.quantity_change)::numeric
+           AS quantity,
+
+         re.quantity_change::numeric
+           AS quantity_change,
+
+         NULL::numeric AS previous_quantity,
+         NULL::numeric AS new_quantity,
+
+         re.unit_cost_lbp,
+
          NULL::numeric AS previous_cost_lbp,
          NULL::numeric AS new_cost_lbp,
          NULL::text AS supplier_name,
          NULL::text AS invoice_number,
+
          s.sale_number::text AS receipt_number,
          cashier.full_name AS cashier_name,
-         NULL::text AS admin_name,
-         NULL::text AS reason,
+         admin.full_name AS admin_name,
+
+         re.reason,
+
          NULL::text AS related_batch_id
-       FROM sale_batch_allocations sba
-       JOIN sale_items si ON si.id = sba.sale_item_id
-       JOIN sales s ON s.id = si.sale_id
-       LEFT JOIN users cashier ON cashier.id = s.cashier_id
-       WHERE sba.batch_id = $1
-         AND NOT EXISTS (
-           SELECT 1
-           FROM product_batch_movements pbm
-           WHERE pbm.batch_id = sba.batch_id
-             AND pbm.sale_id = si.sale_id
-             AND pbm.movement_type IN ('sale', 'sale_correction')
-         )
-         AND sba.created_at >= $2::timestamptz
-         AND sba.created_at < $3::timestamptz`,
+
+       FROM reconstructed_events re
+
+       JOIN sales s
+         ON s.id = re.sale_id
+
+       LEFT JOIN users cashier
+         ON cashier.id = s.cashier_id
+
+       LEFT JOIN users admin
+         ON admin.id = re.admin_id
+
+       WHERE re.created_at >= $2::timestamptz
+         AND re.created_at < $3::timestamptz`,
       [batchId, startAt, endAt]
     ),
 
@@ -2690,6 +3180,282 @@ AND sm.created_at < $3::timestamptz`,
          AND sm.reason LIKE 'Voided Sale #%'
          AND sm.created_at >= $2::timestamptz
          AND sm.created_at < $3::timestamptz`,
+      [batchId, startAt, endAt]
+    ),
+
+    // Legacy void restorations without batch-level ledger records
+    pool.query(
+      `WITH relevant_voided_sales AS MATERIALIZED (
+         SELECT DISTINCT
+           s.id AS sale_id,
+           s.sale_number,
+           s.cashier_id
+
+         FROM sale_batch_allocations a
+
+         JOIN sale_items si
+           ON si.id = a.sale_item_id
+
+         JOIN sales s
+           ON s.id = si.sale_id
+
+         WHERE a.batch_id = $1
+           AND s.payment_status = 'voided'
+
+           -- Preserve authoritative modern void history.
+           AND NOT EXISTS (
+             SELECT 1
+             FROM product_batch_movements pbm
+             WHERE pbm.sale_id = s.id
+               AND pbm.movement_type = 'voided_sale'
+           )
+
+           -- Exclude receipts with explicit batch restorations.
+           AND NOT EXISTS (
+             SELECT 1
+             FROM stock_movements sm
+
+             JOIN stock_movement_batch_additions smba
+               ON smba.stock_movement_id = sm.id
+
+             WHERE sm.reason =
+               'Voided Sale #' || s.sale_number::text
+           )
+
+           -- Do not reconstruct offer receipts.
+           AND NOT EXISTS (
+             SELECT 1
+             FROM sale_items offer_item
+             WHERE offer_item.sale_id = s.id
+               AND offer_item.offer_id IS NOT NULL
+           )
+
+           AND NOT EXISTS (
+             SELECT 1
+             FROM sale_items offer_item
+             JOIN sale_offer_snapshots os
+               ON os.sale_item_id = offer_item.id
+             WHERE offer_item.sale_id = s.id
+           )
+
+           AND NOT EXISTS (
+             SELECT 1
+             FROM sale_audit_logs sal
+             JOIN sale_offer_correction_allocations oca
+               ON oca.sale_audit_log_id = sal.id
+             WHERE sal.sale_id = s.id
+           )
+       ),
+
+       voided_allocations AS MATERIALIZED (
+         SELECT
+           rs.sale_id,
+           pb.product_id,
+           a.batch_id,
+
+           SUM(a.quantity) AS quantity,
+
+           COUNT(*) FILTER (
+             WHERE a.quantity IS NULL
+                OR a.quantity <= 0
+                OR si.product_id IS DISTINCT FROM pb.product_id
+           ) AS invalid_allocations,
+
+           CASE
+             WHEN COUNT(a.unit_cost_lbp) = COUNT(*)
+               AND MIN(a.unit_cost_lbp) >= 0
+               AND SUM(a.quantity) > 0
+             THEN SUM(
+               a.quantity * a.unit_cost_lbp
+             ) / SUM(a.quantity)
+             ELSE NULL
+           END AS unit_cost_lbp
+
+         FROM relevant_voided_sales rs
+
+         JOIN sale_items si
+           ON si.sale_id = rs.sale_id
+
+         JOIN sale_batch_allocations a
+           ON a.sale_item_id = si.id
+
+         JOIN product_batches pb
+           ON pb.id = a.batch_id
+
+         GROUP BY
+           rs.sale_id,
+           pb.product_id,
+           a.batch_id
+       ),
+
+       product_totals AS MATERIALIZED (
+         SELECT
+           sale_id,
+           product_id,
+           COUNT(*) AS batch_count,
+           SUM(quantity) AS allocated_quantity,
+           SUM(invalid_allocations)
+             AS invalid_allocations
+
+         FROM voided_allocations
+
+         GROUP BY
+           sale_id,
+           product_id
+       ),
+
+       void_audits AS MATERIALIZED (
+         SELECT
+           sal.sale_id,
+           COUNT(*) AS audit_count,
+           MIN(sal.created_at) AS void_created_at,
+           MIN(sal.admin_id) AS admin_id
+
+         FROM sale_audit_logs sal
+
+         JOIN relevant_voided_sales rs
+           ON rs.sale_id = sal.sale_id
+
+         WHERE sal.new_data::jsonb->>'paymentStatus'
+           = 'voided'
+
+         GROUP BY sal.sale_id
+       ),
+
+       restoration_movements AS MATERIALIZED (
+         SELECT
+           rs.sale_id,
+           sm.product_id,
+
+           COUNT(*) AS restoration_count,
+
+           SUM(
+             sm.quantity_after -
+             sm.quantity_before
+           ) AS restored_quantity,
+
+           MIN(sm.created_at)
+             AS restoration_created_at,
+
+           COUNT(*) FILTER (
+             WHERE sm.quantity_before IS NULL
+                OR sm.quantity_after IS NULL
+                OR sm.quantity_after <= sm.quantity_before
+           ) AS invalid_movements
+
+         FROM relevant_voided_sales rs
+
+         JOIN stock_movements sm
+           ON sm.reason =
+             'Voided Sale #' || rs.sale_number::text
+
+         GROUP BY
+           rs.sale_id,
+           sm.product_id
+       ),
+
+       validated_restorations AS MATERIALIZED (
+         SELECT
+           a.sale_id,
+           a.batch_id,
+           a.product_id,
+           a.quantity,
+           a.unit_cost_lbp,
+           pt.batch_count,
+           va.void_created_at,
+           va.admin_id
+
+         FROM voided_allocations a
+
+         JOIN product_totals pt
+           ON pt.sale_id = a.sale_id
+          AND pt.product_id = a.product_id
+
+         JOIN void_audits va
+           ON va.sale_id = a.sale_id
+
+         JOIN restoration_movements rm
+           ON rm.sale_id = a.sale_id
+          AND rm.product_id = a.product_id
+
+         WHERE a.batch_id = $1
+
+           AND a.quantity > 0
+           AND pt.invalid_allocations = 0
+           AND rm.invalid_movements = 0
+
+           AND va.audit_count = 1
+           AND rm.restoration_count = 1
+
+           AND va.void_created_at =
+               rm.restoration_created_at
+
+           AND rm.restored_quantity =
+               pt.allocated_quantity
+
+           AND va.void_created_at >= $2::timestamptz
+           AND va.void_created_at < $3::timestamptz
+       )
+
+       SELECT
+         'voided_sale'::text AS event_type,
+
+         'legacy-void-' ||
+           vr.sale_id::text || '-' ||
+           vr.batch_id::text AS id,
+
+         vr.void_created_at AS created_at,
+
+         vr.quantity::numeric AS quantity,
+         vr.quantity::numeric AS quantity_change,
+
+         NULL::numeric AS previous_quantity,
+         NULL::numeric AS new_quantity,
+
+         vr.unit_cost_lbp::numeric AS unit_cost_lbp,
+
+         NULL::numeric AS previous_cost_lbp,
+         NULL::numeric AS new_cost_lbp,
+
+         NULL::text AS supplier_name,
+         NULL::text AS invoice_number,
+
+         rs.sale_number::text AS receipt_number,
+
+         cashier.full_name AS cashier_name,
+         admin.full_name AS admin_name,
+
+         CASE
+           WHEN vr.batch_count = 1
+           THEN CONCAT(
+             'Legacy void restoration reconstructed ',
+             'from FIFO allocation and matching ',
+             'product stock restoration. Sale #',
+             rs.sale_number
+           )
+
+           ELSE CONCAT(
+             'Legacy void restoration inferred ',
+             'from FIFO allocations across ',
+             vr.batch_count,
+             ' batches and matching product stock ',
+             'restoration. Sale #',
+             rs.sale_number
+           )
+         END AS reason,
+
+         NULL::text AS related_batch_id
+
+       FROM validated_restorations vr
+
+       JOIN relevant_voided_sales rs
+         ON rs.sale_id = vr.sale_id
+
+       LEFT JOIN users cashier
+         ON cashier.id = rs.cashier_id
+
+       LEFT JOIN users admin
+         ON admin.id = vr.admin_id`,
       [batchId, startAt, endAt]
     ),
 
@@ -2880,7 +3646,7 @@ WHERE h.batch_id = $1
     )
   ])
 
-  return queries
+  const history = queries
     .flatMap((result) => result.rows)
     .map((row) => ({
       ...row,
@@ -2896,5 +3662,146 @@ WHERE h.batch_id = $1
       previous_cost_lbp: row.previous_cost_lbp === null ? null : Number(row.previous_cost_lbp),
       new_cost_lbp: row.new_cost_lbp === null ? null : Number(row.new_cost_lbp)
     }))
-    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+    .sort((a, b) => {
+      const timeDifference = new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+
+      if (timeDifference !== 0) {
+        return timeDifference
+      }
+
+      const aId = String(a.id)
+      const bId = String(b.id)
+
+      const aIsNumeric = /^\d+$/.test(aId)
+      const bIsNumeric = /^\d+$/.test(bId)
+
+      // Preserve descending numeric order for records
+      // sharing the same timestamp.
+      if (aIsNumeric && bIsNumeric) {
+        if (aId.length !== bId.length) {
+          return bId.length - aId.length
+        }
+
+        const idDifference = bId.localeCompare(aId)
+
+        if (idDifference !== 0) {
+          return idDifference
+        }
+      }
+
+      // Deterministic ordering for reconstructed
+      // and archived history identifiers.
+      if (aIsNumeric !== bIsNumeric) {
+        return aIsNumeric ? -1 : 1
+      }
+
+      const idDifference = bId.localeCompare(aId)
+
+      if (idDifference !== 0) {
+        return idDifference
+      }
+
+      return String(a.event_type).localeCompare(String(b.event_type))
+    })
+
+  // TEMPORARY: Historical cleanup Activity History diagnostics.
+  const diagnosticTargets: Record<string, string[]> = {
+    '11': ['365206'],
+    '27': ['365205'],
+    '25112': ['365214', '365215', '365229', '365245'],
+    '51003': ['365209'],
+    '51004': ['365210', '365213', '365217'],
+    '51005': ['365210'],
+    '49993': ['365203', '365207', '365223', '365231', '365232', '365238'],
+    '49994': ['365203'],
+    '51006': ['365210'],
+    '51007': ['365210'],
+    '51002': ['365208'],
+    '51015': ['365223', '365224', '365225', '365226', '365227', '365228'],
+    '51008': ['365223', '365231', '365232', '365238'],
+    '49874': ['365229', '365245'],
+    '49875': ['365245']
+  }
+
+  const targetReceipts = diagnosticTargets[String(batchId)]
+
+  if (targetReceipts) {
+    const commercialEvents = history.filter(
+      (row) =>
+        ['sale', 'sale_correction', 'voided_sale'].includes(row.event_type) &&
+        targetReceipts.includes(String(row.receipt_number))
+    )
+
+    const receiptDiagnostics = targetReceipts.map((receiptNumber) => {
+      const events = commercialEvents.filter((row) => String(row.receipt_number) === receiptNumber)
+
+      const identifiers = events.map((row) => `${row.event_type}:${row.id}`)
+
+      const duplicateIdentifiers = identifiers.length - new Set(identifiers).size
+
+      const invalidQuantities = events.filter(
+        (row) => row.quantity_change == null || !Number.isFinite(row.quantity_change)
+      ).length
+
+      const inconsistentBalances = events.filter(
+        (row) =>
+          row.previous_quantity != null &&
+          row.new_quantity != null &&
+          row.quantity_change != null &&
+          Math.abs(row.previous_quantity + row.quantity_change - row.new_quantity) > 0.000001
+      ).length
+
+      const netQuantityChange =
+        invalidQuantities === 0
+          ? Number(events.reduce((total, row) => total + (row.quantity_change ?? 0), 0).toFixed(6))
+          : null
+
+      return {
+        receiptNumber,
+        eventCount: events.length,
+
+        saleEvents: events.filter((row) => row.event_type === 'sale').length,
+
+        correctionEvents: events.filter((row) => row.event_type === 'sale_correction').length,
+
+        voidEvents: events.filter((row) => row.event_type === 'voided_sale').length,
+
+        duplicateIdentifiers,
+        invalidQuantities,
+        inconsistentBalances,
+        netQuantityChange,
+
+        events: [...events].reverse().map((row) => ({
+          id: row.id,
+          eventType: row.event_type,
+          createdAt: row.created_at,
+          quantity: row.quantity,
+          quantityChange: row.quantity_change,
+          previousQuantity: row.previous_quantity,
+          resultingQuantity: row.new_quantity,
+          reason: row.reason
+        }))
+      }
+    })
+
+    console.log('===== BATCH ACTIVITY HISTORY DIAGNOSTICS =====')
+
+    console.log(
+      JSON.stringify(
+        {
+          batchId,
+          startAt,
+          endAt,
+          totalHistoryEvents: history.length,
+          receipts: receiptDiagnostics
+        },
+        null,
+        2
+      )
+    )
+
+    console.log('==============================================')
+  }
+
+  return history
 }

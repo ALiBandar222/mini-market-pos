@@ -1893,4 +1893,420 @@ CHECK (batch_type IN ('opening', 'purchase', 'adjustment')),
   `)
 
   console.log('Offer correction commercial history initialized successfully.')
+
+  // ==========================================
+  // HISTORICAL DATA CLEANUP EXECUTION HISTORY
+  // ==========================================
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS data_cleanup_runs (
+      id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+
+      cutoff_date DATE NOT NULL,
+
+      cutoff_at TIMESTAMPTZ NOT NULL,
+
+      timezone_name TEXT NOT NULL
+        CHECK (LENGTH(TRIM(timezone_name)) > 0),
+
+      executed_by BIGINT NOT NULL
+        REFERENCES users(id) ON DELETE RESTRICT,
+
+      administrator_name TEXT NOT NULL,
+
+      status VARCHAR(20) NOT NULL DEFAULT 'running'
+        CHECK (
+          status IN (
+            'running',
+            'completed',
+            'failed'
+          )
+        ),
+
+      backup_filename TEXT NOT NULL
+        CHECK (LENGTH(TRIM(backup_filename)) > 0),
+
+      backup_sha256 VARCHAR(64) NOT NULL
+        CHECK (backup_sha256 ~ '^[0-9a-fA-F]{64}$'),
+
+      backup_verified_at TIMESTAMPTZ NOT NULL,
+
+      report_exports JSONB NOT NULL DEFAULT '[]'::jsonb
+        CHECK (jsonb_typeof(report_exports) = 'array'),
+
+      preview_summary JSONB NOT NULL DEFAULT '{}'::jsonb
+        CHECK (jsonb_typeof(preview_summary) = 'object'),
+
+      deleted_record_counts JSONB NOT NULL DEFAULT '{}'::jsonb
+        CHECK (jsonb_typeof(deleted_record_counts) = 'object'),
+
+      archived_record_counts JSONB NOT NULL DEFAULT '{}'::jsonb
+        CHECK (jsonb_typeof(archived_record_counts) = 'object'),
+
+      integrity_results JSONB NOT NULL DEFAULT '{}'::jsonb
+        CHECK (jsonb_typeof(integrity_results) = 'object'),
+
+      database_size_before_bytes BIGINT
+        CHECK (database_size_before_bytes >= 0),
+
+      database_size_after_bytes BIGINT
+        CHECK (database_size_after_bytes >= 0),
+
+      cleanup_version INTEGER NOT NULL DEFAULT 1
+        CHECK (cleanup_version > 0),
+
+      error_message TEXT,
+
+      started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+      completed_at TIMESTAMPTZ,
+
+      CONSTRAINT data_cleanup_runs_completion_check
+        CHECK (
+          (status = 'running' AND completed_at IS NULL)
+          OR
+          (
+            status IN ('completed', 'failed')
+            AND completed_at IS NOT NULL
+          )
+        ),
+
+      CONSTRAINT data_cleanup_runs_time_check
+        CHECK (
+          completed_at IS NULL
+          OR completed_at >= started_at
+        )
+    );
+
+    CREATE INDEX IF NOT EXISTS data_cleanup_runs_cutoff_idx
+      ON data_cleanup_runs(cutoff_date DESC);
+
+    CREATE INDEX IF NOT EXISTS data_cleanup_runs_started_idx
+      ON data_cleanup_runs(started_at DESC);
+
+    CREATE INDEX IF NOT EXISTS data_cleanup_runs_admin_idx
+      ON data_cleanup_runs(executed_by);
+
+    CREATE UNIQUE INDEX IF NOT EXISTS data_cleanup_runs_running_idx
+      ON data_cleanup_runs(status)
+      WHERE status = 'running';
+  `)
+
+  console.log('Historical data cleanup execution history initialized successfully.')
+
+  // ==========================================
+  // HISTORICAL STOCK MOVEMENT ARCHIVE
+  // ==========================================
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS archived_stock_movements (
+      id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+
+      cleanup_run_id BIGINT NOT NULL
+        REFERENCES data_cleanup_runs(id) ON DELETE RESTRICT,
+
+      product_id BIGINT NOT NULL
+        REFERENCES products(id) ON DELETE RESTRICT,
+
+      quantity_before NUMERIC NOT NULL
+        CHECK (quantity_before >= 0),
+
+      quantity_change NUMERIC NOT NULL,
+
+      quantity_after NUMERIC NOT NULL
+        CHECK (quantity_after >= 0),
+
+      first_movement_id BIGINT NOT NULL
+        CHECK (first_movement_id > 0),
+
+      last_movement_id BIGINT NOT NULL
+        CHECK (last_movement_id > 0),
+
+      first_movement_at TIMESTAMPTZ NOT NULL,
+
+      last_movement_at TIMESTAMPTZ NOT NULL,
+
+      original_record_count BIGINT NOT NULL
+        CHECK (original_record_count > 0),
+
+      archived_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+      CONSTRAINT archived_stock_movements_balance_check
+        CHECK (
+          quantity_after =
+          quantity_before + quantity_change
+        ),
+
+      CONSTRAINT archived_stock_movements_order_check
+        CHECK (
+          first_movement_at < last_movement_at
+          OR (
+            first_movement_at = last_movement_at
+            AND first_movement_id <= last_movement_id
+          )
+        ),
+
+      CONSTRAINT archived_stock_movements_unique_start
+        UNIQUE (first_movement_id),
+
+      CONSTRAINT archived_stock_movements_unique_end
+        UNIQUE (last_movement_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS archived_stock_movements_product_idx
+      ON archived_stock_movements(
+        product_id,
+        first_movement_at,
+        first_movement_id
+      );
+
+    CREATE INDEX IF NOT EXISTS archived_stock_movements_run_idx
+      ON archived_stock_movements(cleanup_run_id);
+
+    CREATE INDEX IF NOT EXISTS archived_stock_movements_date_idx
+      ON archived_stock_movements(last_movement_at);
+  `)
+  console.log('Historical stock movement archive initialized successfully.')
+
+  // ==========================================
+  // HISTORICAL CASH MOVEMENT ARCHIVE
+  // ==========================================
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS archived_cash_movements (
+      id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+
+      cleanup_run_id BIGINT NOT NULL
+        REFERENCES data_cleanup_runs(id) ON DELETE RESTRICT,
+
+      drawer_id BIGINT NOT NULL
+        REFERENCES cash_drawers(id) ON DELETE RESTRICT,
+
+      user_id BIGINT NOT NULL
+        REFERENCES users(id) ON DELETE RESTRICT,
+
+      archive_year INTEGER NOT NULL
+        CHECK (archive_year > 0),
+
+      movement_type VARCHAR(30) NOT NULL
+        CHECK (
+          movement_type IN (
+            'sale_payment',
+            'change_returned'
+          )
+        ),
+
+      currency VARCHAR(3) NOT NULL
+        CHECK (currency IN ('USD', 'LBP')),
+
+      direction VARCHAR(3) NOT NULL
+        CHECK (direction IN ('IN', 'OUT')),
+
+      financial_category VARCHAR(40) NOT NULL
+        CHECK (
+          financial_category IN (
+            'void_reversal',
+            'correction_settlement',
+            'customer_debt_repayment',
+            'other'
+          )
+        ),
+
+      total_amount NUMERIC NOT NULL
+        CHECK (total_amount >= 0),
+
+      original_record_count BIGINT NOT NULL
+        CHECK (original_record_count > 0),
+
+      first_movement_at TIMESTAMPTZ NOT NULL,
+
+      last_movement_at TIMESTAMPTZ NOT NULL,
+
+      archived_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+      CONSTRAINT archived_cash_movements_date_check
+        CHECK (
+          first_movement_at <= last_movement_at
+        ),
+
+      CONSTRAINT archived_cash_movements_unique_group
+        UNIQUE (
+          cleanup_run_id,
+          drawer_id,
+          user_id,
+          archive_year,
+          movement_type,
+          currency,
+          direction,
+          financial_category
+        )
+    );
+
+    CREATE INDEX IF NOT EXISTS archived_cash_movements_drawer_idx
+      ON archived_cash_movements(drawer_id);
+
+    CREATE INDEX IF NOT EXISTS archived_cash_movements_user_idx
+      ON archived_cash_movements(user_id);
+
+    CREATE INDEX IF NOT EXISTS archived_cash_movements_year_idx
+      ON archived_cash_movements(archive_year);
+
+    CREATE INDEX IF NOT EXISTS archived_cash_movements_run_idx
+      ON archived_cash_movements(cleanup_run_id);
+  `)
+
+  console.log('Historical cash movement archive initialized successfully.')
+
+  // ==========================================
+  // HISTORICAL FIFO BATCH MOVEMENT ARCHIVE
+  // ==========================================
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS archived_batch_movements (
+      id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+
+      cleanup_run_id BIGINT NOT NULL
+        REFERENCES data_cleanup_runs(id) ON DELETE RESTRICT,
+
+      original_batch_id BIGINT NOT NULL
+        CHECK (original_batch_id > 0),
+
+      product_id BIGINT NOT NULL
+        REFERENCES products(id) ON DELETE RESTRICT,
+
+      purchase_item_id BIGINT
+        REFERENCES supplier_purchase_items(id) ON DELETE RESTRICT,
+
+      batch_type VARCHAR(30) NOT NULL
+        CHECK (
+          batch_type IN (
+            'purchase',
+            'opening',
+            'adjustment'
+          )
+        ),
+
+      archive_year INTEGER NOT NULL
+        CHECK (archive_year > 0),
+
+      source_kind VARCHAR(40) NOT NULL
+        CHECK (
+          source_kind IN (
+            'standard_sale_allocation',
+            'offer_sale_allocation',
+            'offer_correction_allocation',
+            'batch_movement_ledger'
+          )
+        ),
+
+      movement_type VARCHAR(40) NOT NULL
+        CHECK (
+          movement_type IN (
+            'sale',
+            'sale_correction',
+            'voided_sale'
+          )
+        ),
+
+      batch_original_quantity NUMERIC NOT NULL
+        CHECK (batch_original_quantity >= 0),
+
+      batch_remaining_quantity_at_cleanup NUMERIC NOT NULL
+        CHECK (batch_remaining_quantity_at_cleanup >= 0),
+
+      batch_unit_cost_lbp NUMERIC
+        CHECK (
+          batch_unit_cost_lbp IS NULL
+          OR batch_unit_cost_lbp >= 0
+        ),
+
+      batch_received_at TIMESTAMPTZ NOT NULL,
+
+      batch_created_at TIMESTAMPTZ NOT NULL,
+
+      batch_expiry_date DATE,
+
+      supplier_name TEXT,
+
+      invoice_number TEXT,
+
+      quantity_removed NUMERIC NOT NULL DEFAULT 0
+        CHECK (quantity_removed >= 0),
+
+      quantity_restored NUMERIC NOT NULL DEFAULT 0
+        CHECK (quantity_restored >= 0),
+
+      net_quantity_change NUMERIC NOT NULL,
+
+      removed_cost_lbp NUMERIC
+        CHECK (
+          removed_cost_lbp IS NULL
+          OR removed_cost_lbp >= 0
+        ),
+
+      restored_cost_lbp NUMERIC
+        CHECK (
+          restored_cost_lbp IS NULL
+          OR restored_cost_lbp >= 0
+        ),
+
+      original_record_count BIGINT NOT NULL
+        CHECK (original_record_count > 0),
+
+      first_movement_at TIMESTAMPTZ NOT NULL,
+
+      last_movement_at TIMESTAMPTZ NOT NULL,
+
+      archived_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+      CONSTRAINT archived_batch_movements_quantity_check
+        CHECK (
+          net_quantity_change =
+          quantity_restored - quantity_removed
+        ),
+
+      CONSTRAINT archived_batch_movements_date_check
+        CHECK (
+          first_movement_at <= last_movement_at
+        ),
+
+      CONSTRAINT archived_batch_movements_unique_group
+        UNIQUE (
+          cleanup_run_id,
+          original_batch_id,
+          archive_year,
+          source_kind,
+          movement_type
+        )
+    );
+
+    CREATE INDEX IF NOT EXISTS archived_batch_movements_batch_idx
+      ON archived_batch_movements(original_batch_id);
+
+    CREATE INDEX IF NOT EXISTS archived_batch_movements_product_idx
+      ON archived_batch_movements(product_id);
+
+    CREATE INDEX IF NOT EXISTS archived_batch_movements_purchase_idx
+      ON archived_batch_movements(purchase_item_id)
+      WHERE purchase_item_id IS NOT NULL;
+
+    CREATE INDEX IF NOT EXISTS archived_batch_movements_year_idx
+      ON archived_batch_movements(archive_year);
+
+    CREATE INDEX IF NOT EXISTS archived_batch_movements_run_idx
+      ON archived_batch_movements(cleanup_run_id);
+  `)
+
+  console.log('Historical FIFO batch movement archive initialized successfully.')
+
+  // Preserve additional original FIFO batch metadata.
+  await pool.query(`
+    ALTER TABLE archived_batch_movements
+      ADD COLUMN IF NOT EXISTS batch_alert_date DATE,
+      ADD COLUMN IF NOT EXISTS supplier_name_override TEXT,
+      ADD COLUMN IF NOT EXISTS invoice_number_override TEXT,
+      ADD COLUMN IF NOT EXISTS batch_created_by BIGINT;
+  `)
+
+  console.log('Historical FIFO batch archive metadata initialized successfully.')
 }

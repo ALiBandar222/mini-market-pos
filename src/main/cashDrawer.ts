@@ -73,8 +73,27 @@ export async function getCombinedDrawerBalance(
        ) AS net_lbp
 
      FROM cash_drawers d
-     LEFT JOIN cash_movements m ON m.drawer_id = d.id
-     WHERE d.id = $1
+LEFT JOIN (
+    SELECT
+        drawer_id,
+        currency,
+        direction,
+        amount
+    FROM cash_movements
+
+    UNION ALL
+
+    SELECT
+        acm.drawer_id,
+        acm.currency,
+        acm.direction,
+        acm.total_amount AS amount
+    FROM archived_cash_movements acm
+    JOIN data_cleanup_runs dcr
+        ON dcr.id = acm.cleanup_run_id
+    WHERE dcr.status = 'completed'
+) m ON m.drawer_id = d.id
+      WHERE d.id = $1
      GROUP BY d.id`,
     [drawerId]
   )
@@ -141,8 +160,27 @@ async function getDrawerBalance(
            ), 0) AS expected_lbp
 
      FROM cash_drawers d
-     LEFT JOIN cash_movements m ON m.drawer_id = d.id
-     WHERE d.id = $1
+LEFT JOIN (
+    SELECT
+        drawer_id,
+        currency,
+        direction,
+        amount
+    FROM cash_movements
+
+    UNION ALL
+
+    SELECT
+        acm.drawer_id,
+        acm.currency,
+        acm.direction,
+        acm.total_amount AS amount
+    FROM archived_cash_movements acm
+    JOIN data_cleanup_runs dcr
+        ON dcr.id = acm.cleanup_run_id
+    WHERE dcr.status = 'completed'
+) m ON m.drawer_id = d.id
+      WHERE d.id = $1
      GROUP BY d.id`,
     [drawerId]
   )
@@ -687,7 +725,26 @@ export async function getCashDrawerSessionsByDate(
        ) AS expected_lbp
 
      FROM cash_drawers d
-     LEFT JOIN cash_movements m ON m.drawer_id = d.id
+LEFT JOIN (
+    SELECT
+        drawer_id,
+        currency,
+        direction,
+        amount
+    FROM cash_movements
+
+    UNION ALL
+
+    SELECT
+        acm.drawer_id,
+        acm.currency,
+        acm.direction,
+        acm.total_amount AS amount
+    FROM archived_cash_movements acm
+    JOIN data_cleanup_runs dcr
+        ON dcr.id = acm.cleanup_run_id
+    WHERE dcr.status = 'completed'
+) m ON m.drawer_id = d.id
 
      WHERE (d.opened_at AT TIME ZONE 'Asia/Beirut')::date = $1::date
 

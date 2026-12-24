@@ -463,7 +463,17 @@ export async function updateProductDetails(
 
     if (product.unit_type !== data.unitType) {
       const batches = await client.query(
-        `SELECT id FROM product_batches WHERE product_id = $1 LIMIT 1`,
+        `SELECT 1
+   FROM product_batches
+   WHERE product_id = $1
+
+   UNION ALL
+
+   SELECT 1
+   FROM archived_batch_movements
+   WHERE product_id = $1
+
+   LIMIT 1`,
         [id]
       )
       if (Number(product.stock_quantity) > 0 || batches.rows.length > 0) {

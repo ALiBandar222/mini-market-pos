@@ -182,11 +182,11 @@ export async function createSupplierReturn(
         `Insufficient available stock. Maximum return quantity: ${previousRemaining}.`
       )
     }
+    const newRemaining = Number((previousRemaining - quantity).toFixed(3))
 
-    const newRemaining = previousRemaining - quantity
     const stockBefore = Number(product.stock_quantity)
-    const stockAfter = stockBefore - quantity
 
+    const stockAfter = Number((stockBefore - quantity).toFixed(3))
     if (stockAfter < 0) {
       throw new Error('Insufficient total product stock.')
     }
@@ -509,40 +509,147 @@ export async function correctSupplierReturn(
       String(supplierReturn.stock_movement_id),
       ...correctionMovements.rows.map((row) => String(row.stock_movement_id))
     ]
-
     const historyResult = await client.query(
       `SELECT
-         COALESCE((
-           SELECT SUM(a.quantity)
-           FROM sale_batch_allocations a
-           JOIN sale_items si ON si.id = a.sale_item_id
-           JOIN sales s ON s.id = si.sale_id
-           WHERE a.batch_id = $1
-             AND s.payment_status IN (
-               'paid',
-               'unpaid',
-               'partially_paid'
-             )
-         ), 0) AS active_sales,
-
-         COALESCE((
-           SELECT SUM(a.quantity)
-           FROM stock_movement_batch_allocations a
-           WHERE a.batch_id = $1
-             AND NOT (a.stock_movement_id = ANY($2::bigint[]))
-         ), 0) AS other_removals,
-
-        COALESCE((
+    (
+      -- Effective standard sales consumption.
+      COALESCE((
         SELECT SUM(a.quantity)
-        FROM stock_movement_batch_additions a
-        JOIN stock_movements sm
-            ON sm.id = a.stock_movement_id
-        JOIN product_batches b
-            ON b.id = a.batch_id
+        FROM sale_batch_allocations a
+        JOIN sale_items si
+          ON si.id = a.sale_item_id
+        JOIN sales s
+          ON s.id = si.sale_id
         WHERE a.batch_id = $1
-            AND sm.created_at > b.created_at
-            AND NOT (a.stock_movement_id = ANY($2::bigint[]))
-        ), 0) AS other_additions`,
+          AND s.payment_status IN (
+            'paid',
+            'unpaid',
+            'partially_paid'
+          )
+      ), 0)
+
+      +
+
+      -- Original offer component consumption.
+      COALESCE((
+        SELECT SUM(a.quantity)
+        FROM sale_offer_component_allocations a
+        JOIN sale_offer_component_snapshots cs
+          ON cs.id = a.component_snapshot_id
+        JOIN sale_offer_snapshots os
+          ON os.id = cs.snapshot_id
+        JOIN sale_items si
+          ON si.id = os.sale_item_id
+        JOIN sales s
+          ON s.id = si.sale_id
+        WHERE a.batch_id = $1
+          AND s.payment_status IN (
+            'paid',
+            'unpaid',
+            'partially_paid'
+          )
+      ), 0)
+
+      -
+
+      -- Signed offer correction movements.
+      COALESCE((
+        SELECT SUM(a.quantity_change)
+        FROM sale_offer_correction_allocations a
+        JOIN sale_audit_logs sal
+          ON sal.id = a.sale_audit_log_id
+        JOIN sales s
+          ON s.id = sal.sale_id
+        WHERE a.batch_id = $1
+          AND s.payment_status IN (
+            'paid',
+            'unpaid',
+            'partially_paid'
+          )
+      ), 0)
+
+      +
+
+      -- Standard sales consumption preserved by cleanup.
+      COALESCE((
+        SELECT SUM(
+          abm.quantity_removed -
+          abm.quantity_restored
+        )
+        FROM archived_batch_movements abm
+        JOIN data_cleanup_runs dcr
+          ON dcr.id = abm.cleanup_run_id
+        WHERE abm.original_batch_id = $1
+          AND abm.source_kind = 'standard_sale_allocation'
+          AND abm.movement_type = 'sale'
+          AND dcr.status = 'completed'
+      ), 0)
+
+    ) AS active_sales,
+
+    -- Independent inventory removals.
+    COALESCE((
+      SELECT SUM(a.quantity)
+      FROM stock_movement_batch_allocations a
+      JOIN stock_movements sm
+        ON sm.id = a.stock_movement_id
+      WHERE a.batch_id = $1
+
+        AND NOT (
+          a.stock_movement_id = ANY($2::bigint[])
+        )
+
+        AND NOT EXISTS (
+          SELECT 1
+          FROM product_batch_movements pbm
+          WHERE pbm.batch_id = a.batch_id
+            AND pbm.stock_movement_id = a.stock_movement_id
+            AND pbm.movement_type IN (
+              'sale',
+              'sale_correction',
+              'voided_sale'
+            )
+            AND pbm.sale_id IS NOT NULL
+        )
+
+        AND COALESCE(sm.reason, '') !~
+          '^(Sale|Voided Sale|Correction for Sale) #[0-9]+$'
+
+    ), 0) AS other_removals,
+
+    -- Independent inventory additions.
+    COALESCE((
+      SELECT SUM(a.quantity)
+      FROM stock_movement_batch_additions a
+      JOIN stock_movements sm
+        ON sm.id = a.stock_movement_id
+      JOIN product_batches b
+        ON b.id = a.batch_id
+      WHERE a.batch_id = $1
+
+        AND sm.created_at > b.created_at
+
+        AND NOT (
+          a.stock_movement_id = ANY($2::bigint[])
+        )
+
+        AND NOT EXISTS (
+          SELECT 1
+          FROM product_batch_movements pbm
+          WHERE pbm.batch_id = a.batch_id
+            AND pbm.stock_movement_id = a.stock_movement_id
+            AND pbm.movement_type IN (
+              'sale',
+              'sale_correction',
+              'voided_sale'
+            )
+            AND pbm.sale_id IS NOT NULL
+        )
+
+        AND COALESCE(sm.reason, '') !~
+          '^(Sale|Voided Sale|Correction for Sale) #[0-9]+$'
+
+    ), 0) AS other_additions`,
       [batchId, excludedMovementIds]
     )
 
@@ -550,15 +657,40 @@ export async function correctSupplierReturn(
     const otherRemovals = Number(historyResult.rows[0].other_removals)
     const otherAdditions = Number(historyResult.rows[0].other_additions)
 
+    // Historical inventory calculations must remain valid
+    // before a supplier return correction can change stock.
+    if (
+      !Number.isFinite(activeSales) ||
+      !Number.isFinite(otherRemovals) ||
+      !Number.isFinite(otherAdditions) ||
+      activeSales < 0 ||
+      otherRemovals < 0 ||
+      otherAdditions < 0
+    ) {
+      throw new Error(
+        'Cannot correct this supplier return because the batch inventory history is inconsistent.'
+      )
+    }
+
+    const reconstructedRemaining =
+      originalQuantity - activeSales - otherRemovals + otherAdditions - previousQuantity
+
+    if (Math.abs(reconstructedRemaining - currentRemaining) > 0.0005) {
+      throw new Error(
+        'Cannot correct this supplier return because the historical batch quantity does not match its current remaining quantity. ' +
+          'Review the batch activity history before continuing.'
+      )
+    }
     const maximumSafeRemaining = Math.max(
       0,
-      originalQuantity - activeSales - otherRemovals + otherAdditions
+      Number((originalQuantity - activeSales - otherRemovals + otherAdditions).toFixed(3))
     )
 
     // A lower returned quantity restores stock.
     // A higher returned quantity removes additional stock.
-    const inventoryChange = previousQuantity - newQuantity
-    const newRemaining = currentRemaining + inventoryChange
+    const inventoryChange = Number((previousQuantity - newQuantity).toFixed(3))
+
+    const newRemaining = Number((currentRemaining + inventoryChange).toFixed(3))
 
     if (inventoryChange > 0 && newRemaining > maximumSafeRemaining + 0.001) {
       throw new Error(
@@ -572,7 +704,8 @@ export async function correctSupplierReturn(
     }
 
     const stockBefore = Number(product.stock_quantity)
-    const stockAfter = stockBefore + inventoryChange
+
+    const stockAfter = Number((stockBefore + inventoryChange).toFixed(3))
 
     if (stockAfter < 0) {
       throw new Error('Insufficient total product stock.')
@@ -607,10 +740,10 @@ export async function correctSupplierReturn(
 
     const batchUpdate = await client.query(
       `UPDATE product_batches
-   SET remaining_quantity = $1
+   SET remaining_quantity = $1::numeric
    WHERE id = $2
      AND product_id = $3
-     AND $1 >= 0
+     AND $1::numeric >= 0::numeric
    RETURNING id`,
       [newRemaining, batchId, productId]
     )
