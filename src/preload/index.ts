@@ -15,6 +15,38 @@ interface OfferWriteInput {
 }
 
 const api = {
+  // Historical data cleanup
+  getHistoricalCleanupStatus: () => electronAPI.ipcRenderer.invoke('cleanup:get-status'),
+
+  getHistoricalCleanupHistory: () => electronAPI.ipcRenderer.invoke('cleanup:get-history'),
+
+  previewHistoricalCleanup: (cutoffDate: string) =>
+    electronAPI.ipcRenderer.invoke('cleanup:preview', cutoffDate),
+
+  executeHistoricalCleanup: (request: {
+    cutoffDate: string
+    previewId: string
+    manualBackupFilename: string
+    reportExportsConfirmed: boolean
+    deletionConfirmed: boolean
+  }) => electronAPI.ipcRenderer.invoke('cleanup:execute', request),
+
+  executeHistoricalCleanupCommitTest: (request: {
+    cutoffDate: string
+    previewId: string
+    manualBackupFilename: string
+    reportExportsConfirmed: boolean
+    deletionConfirmed: boolean
+  }) => electronAPI.ipcRenderer.invoke('cleanup:execute-commit-test', request),
+
+  executeHistoricalCleanupProductionCommit: (request: {
+    cutoffDate: string
+    previewId: string
+    manualBackupFilename: string
+    reportExportsConfirmed: boolean
+    deletionConfirmed: boolean
+  }) => electronAPI.ipcRenderer.invoke('cleanup:execute-production', request),
+
   // Production database setup
   checkDatabaseConfig: () => electronAPI.ipcRenderer.invoke('database:check-config'),
 
@@ -324,17 +356,13 @@ const api = {
     notes?: string
   }) => electronAPI.ipcRenderer.invoke('customers:record-debt-payment', data),
 
-    correctCustomerDebtPayment: (data: {
+  correctCustomerDebtPayment: (data: {
     paymentId: string
     amountUsd: number
     amountLbp: number
     notes?: string
     reason: string
-  }) =>
-    electronAPI.ipcRenderer.invoke(
-      'customers:correct-debt-payment',
-      data
-    ),
+  }) => electronAPI.ipcRenderer.invoke('customers:correct-debt-payment', data),
 
   // Customer management
   getCustomers: (search = '') => electronAPI.ipcRenderer.invoke('customers:get-all', search),
@@ -351,11 +379,8 @@ const api = {
   getCustomerPayments: (customerId: string) =>
     electronAPI.ipcRenderer.invoke('customers:get-payments', customerId),
 
-    getCustomerDebtPaymentAudit: (paymentId: string) =>
-    electronAPI.ipcRenderer.invoke(
-      'customers:get-payment-audit',
-      paymentId
-    ),
+  getCustomerDebtPaymentAudit: (paymentId: string) =>
+    electronAPI.ipcRenderer.invoke('customers:get-payment-audit', paymentId),
 
   getCheckoutExchangeRate: () => electronAPI.ipcRenderer.invoke('checkout:get-exchange-rate'),
 

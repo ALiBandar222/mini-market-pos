@@ -1,3 +1,19 @@
+import { pool as cleanupPool } from './database'
+
+import { isCleanupDatabaseAllowed } from './dataCleanupContext'
+import { previewAdministratorCleanup } from './dataCleanupAdministratorPreview'
+
+import {
+  executeAdministratorCleanupRollbackTest,
+  executeAdministratorCleanupCommitTest,
+  executeAdministratorCleanupProductionCommit
+} from './dataCleanupAdministratorExecution'
+import {
+  requireProductionCleanupEnabled,
+  isProductionCleanupEnabled
+} from './dataCleanupAuthorization'
+import type { AdministratorCleanupRequest } from './dataCleanupAdministratorAuthorization'
+
 import {
   getExpenses,
   addExpense,
@@ -5,7 +21,7 @@ import {
   voidExpense,
   getExpenseAuditHistory
 } from './expenses'
-import { previewDataCleanup } from './dataCleanup'
+
 import { app, shell, BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'path'
 import { writeFile } from 'node:fs/promises'
@@ -558,19 +574,6 @@ app.whenReady().then(async () => {
     return
   }
 
-  // ============================================
-  // TEMPORARY: Historical Data Cleanup Preview
-  // ============================================
-  try {
-    const cleanupPreview = await previewDataCleanup('2026-12-08')
-    console.log('===== DATA CLEANUP PREVIEW =====')
-    console.log(JSON.stringify(cleanupPreview, null, 2))
-    console.log('================================')
-  } catch (error) {
-    console.error('DATA CLEANUP PREVIEW FAILED:', error)
-  }
-  // ============================================
-
   // Check whether an Admin account exists
   ipcMain.handle('auth:has-admin', async () => {
     return await hasAdmin()
@@ -810,6 +813,333 @@ app.whenReady().then(async () => {
     requireRole(event.sender.id, 'admin')
     return await getStoreSettings()
   })
+
+  // Historical data cleanup - isolated rollback testing.
+  // Production execution is not enabled.
+
+  let cleanupOperationRunning = false
+
+  async function getCleanupDatabaseName(): Promise<string> {
+    if (!cleanupPool) {
+      throw new Error('Database connection is not initialized.')
+    }
+
+    const result = await cleanupPool.query('SELECT current_database() AS database_name')
+
+    const databaseName = result.rows[0]?.database_name
+
+    if (result.rows.length !== 1 || typeof databaseName !== 'string') {
+      throw new Error('Unable to identify cleanup database.')
+    }
+
+    return databaseName
+  }
+  ipcMain.handle('cleanup:get-status', async (event: IpcMainInvokeEvent) => {
+    requireRole(event.sender.id, 'admin')
+
+    const databaseName = await getCleanupDatabaseName()
+
+    const testMode = !app.isPackaged && isCleanupDatabaseAllowed(databaseName)
+
+    const productionDatabase = databaseName === 'mini_market_db'
+
+    const rollbackAvailable = testMode || productionDatabase
+
+    const productionEnabled = productionDatabase && isProductionCleanupEnabled()
+
+    const commitTestAvailable = !app.isPackaged && databaseName === 'mini_market_archive_fresh_test'
+
+    return {
+      databaseName,
+      available: rollbackAvailable,
+      previewAvailable: rollbackAvailable,
+      executionAvailable: rollbackAvailable,
+      productionEnabled,
+      testMode,
+      rollbackOnly: !productionEnabled && !commitTestAvailable,
+      commitTestAvailable,
+      busy: cleanupOperationRunning
+    }
+  })
+  // Retrieve historical cleanup execution records.
+  // Read-only and administrator-only.
+  ipcMain.handle('cleanup:get-history', async (event: IpcMainInvokeEvent) => {
+    requireRole(event.sender.id, 'admin')
+
+    if (!cleanupPool) {
+      throw new Error('Database connection is not initialized.')
+    }
+
+    const result = await cleanupPool.query(`
+      SELECT
+        current_database() AS database_name,
+        id::text AS id,
+        cutoff_date::text AS cutoff_date,
+        cutoff_at,
+        timezone_name,
+        executed_by::text AS executed_by,
+        administrator_name,
+        status,
+        backup_filename,
+        backup_sha256,
+        backup_verified_at,
+        report_exports,
+        preview_summary,
+        deleted_record_counts,
+        archived_record_counts,
+        integrity_results,
+        database_size_before_bytes::text
+          AS database_size_before_bytes,
+        database_size_after_bytes::text
+          AS database_size_after_bytes,
+        started_at,
+        completed_at,
+        error_message
+      FROM data_cleanup_runs
+      ORDER BY started_at DESC, id DESC
+      LIMIT 3
+    `)
+
+    return {
+      databaseName: result.rows[0]?.database_name ?? (await getCleanupDatabaseName()),
+      totalReturned: result.rows.length,
+      records: result.rows
+    }
+  })
+
+  ipcMain.handle('cleanup:preview', async (event: IpcMainInvokeEvent, cutoffDate: string) => {
+    requireRole(event.sender.id, 'admin')
+
+    if (cleanupOperationRunning) {
+      throw new Error('Another cleanup operation is already running.')
+    }
+
+    cleanupOperationRunning = true
+
+    try {
+      const databaseName = await getCleanupDatabaseName()
+
+      const testMode = !app.isPackaged && isCleanupDatabaseAllowed(databaseName)
+
+      const productionDatabase = databaseName === 'mini_market_db'
+
+      if (!testMode && !productionDatabase) {
+        throw new Error('Historical cleanup preview is not enabled for this database.')
+      }
+
+      if (typeof cutoffDate !== 'string') {
+        throw new Error('Invalid cleanup cutoff date.')
+      }
+
+      const preview = await previewAdministratorCleanup(event.sender.id, cutoffDate)
+
+      return {
+        ...preview,
+        testMode: true,
+        rollbackOnly: true,
+        executionAvailable: preview.previewId !== null && preview.totals.hasEligibleRecords
+      }
+    } finally {
+      cleanupOperationRunning = false
+    }
+  })
+
+  ipcMain.handle(
+    'cleanup:execute',
+    async (event: IpcMainInvokeEvent, request: AdministratorCleanupRequest) => {
+      requireRole(event.sender.id, 'admin')
+
+      if (cleanupOperationRunning) {
+        throw new Error('Another cleanup operation is already running.')
+      }
+
+      cleanupOperationRunning = true
+
+      try {
+        const databaseName = await getCleanupDatabaseName()
+
+        const productionDatabase = databaseName === 'mini_market_db'
+
+        const allowedTestDatabase = !app.isPackaged && isCleanupDatabaseAllowed(databaseName)
+
+        if (!productionDatabase && !allowedTestDatabase) {
+          throw new Error('Historical cleanup execution is not enabled for this database.')
+        }
+
+        if (!request || typeof request !== 'object') {
+          throw new Error('Invalid cleanup request.')
+        }
+
+        const result = await executeAdministratorCleanupRollbackTest(event.sender.id, {
+          cutoffDate: request.cutoffDate,
+          previewId: request.previewId,
+          manualBackupFilename: request.manualBackupFilename,
+          reportExportsConfirmed: request.reportExportsConfirmed === true,
+          deletionConfirmed: request.deletionConfirmed === true
+        })
+
+        if (result.rollbackCompleted !== true || result.commitCompleted !== false) {
+          throw new Error('Unexpected cleanup transaction outcome.')
+        }
+
+        return {
+          success: true,
+          testMode: true,
+          rollbackCompleted: true,
+          commitCompleted: false,
+          databaseName: result.databaseName,
+          cutoffDate: result.cutoffDate,
+          deletedRecords: result.actualDeletedRecords,
+          archivedRecords: result.actualArchivedRecords,
+          permanentDeletions: 0,
+          manualBackupFilename: result.manualBackupFilename,
+          safetyBackupFilename: result.safetyBackupFilename,
+          elapsedSeconds: result.elapsedSeconds,
+          message:
+            'Cleanup simulation completed successfully. ' +
+            'Simulated deletions and archive changes were rolled back. ' +
+            'Cleanup audit history and backup files were retained.'
+        }
+      } finally {
+        cleanupOperationRunning = false
+      }
+    }
+  )
+
+  ipcMain.handle(
+    'cleanup:execute-commit-test',
+    async (event: IpcMainInvokeEvent, request: AdministratorCleanupRequest) => {
+      requireRole(event.sender.id, 'admin')
+
+      if (cleanupOperationRunning) {
+        throw new Error('Another cleanup operation is already running.')
+      }
+
+      cleanupOperationRunning = true
+
+      try {
+        if (app.isPackaged) {
+          throw new Error('Committed cleanup testing is disabled in packaged builds.')
+        }
+
+        const databaseName = await getCleanupDatabaseName()
+
+        if (databaseName !== 'mini_market_archive_fresh_test') {
+          throw new Error('Commit testing is restricted to mini_market_archive_fresh_test.')
+        }
+
+        if (!request || typeof request !== 'object') {
+          throw new Error('Invalid cleanup request.')
+        }
+
+        const result = await executeAdministratorCleanupCommitTest(event.sender.id, {
+          cutoffDate: request.cutoffDate,
+          previewId: request.previewId,
+          manualBackupFilename: request.manualBackupFilename,
+          reportExportsConfirmed: request.reportExportsConfirmed === true,
+          deletionConfirmed: request.deletionConfirmed === true
+        })
+
+        if (
+          result.databaseName !== 'mini_market_archive_fresh_test' ||
+          result.commitCompleted !== true ||
+          result.rollbackCompleted !== false ||
+          result.passed !== true
+        ) {
+          throw new Error('Committed cleanup verification failed.')
+        }
+
+        return {
+          success: true,
+          testMode: true,
+          rollbackCompleted: false,
+          commitCompleted: true,
+          databaseName: result.databaseName,
+          cutoffDate: result.cutoffDate,
+          runId: result.runId,
+          deletedRecords: result.actualDeletedRecords,
+          archivedRecords: result.actualArchivedRecords,
+          manualBackupFilename: result.manualBackupFilename,
+          safetyBackupFilename: result.safetyBackupFilename,
+          auditVerified: result.auditVerified,
+          elapsedSeconds: result.elapsedSeconds,
+          message: 'Committed cleanup test completed and verified successfully.'
+        }
+      } finally {
+        cleanupOperationRunning = false
+      }
+    }
+  )
+
+  ipcMain.handle(
+    'cleanup:execute-production',
+    async (event: IpcMainInvokeEvent, request: AdministratorCleanupRequest) => {
+      requireRole(event.sender.id, 'admin')
+
+      requireProductionCleanupEnabled()
+
+      if (cleanupOperationRunning) {
+        throw new Error('Another cleanup operation is already running.')
+      }
+
+      cleanupOperationRunning = true
+
+      try {
+        const databaseName = await getCleanupDatabaseName()
+
+        if (databaseName !== 'mini_market_db') {
+          throw new Error('Production cleanup is restricted to mini_market_db.')
+        }
+
+        if (!request || typeof request !== 'object') {
+          throw new Error('Invalid cleanup request.')
+        }
+
+        const result = await executeAdministratorCleanupProductionCommit(event.sender.id, {
+          cutoffDate: request.cutoffDate,
+          previewId: request.previewId,
+          manualBackupFilename: request.manualBackupFilename,
+          reportExportsConfirmed: request.reportExportsConfirmed === true,
+          deletionConfirmed: request.deletionConfirmed === true
+        })
+
+        if (
+          result.executionMode !== 'administrator_cleanup' ||
+          result.databaseName !== 'mini_market_db' ||
+          result.commitCompleted !== true ||
+          result.rollbackCompleted !== false ||
+          result.passed !== true ||
+          result.auditVerified !== true
+        ) {
+          throw new Error(
+            'Production cleanup outcome could not be verified. ' +
+              'Permanent deletion may have occurred. ' +
+              'Do not repeat the cleanup until the database and cleanup history are verified.'
+          )
+        }
+
+        return {
+          success: true,
+          testMode: false,
+          rollbackCompleted: false,
+          commitCompleted: true,
+          databaseName: result.databaseName,
+          cutoffDate: result.cutoffDate,
+          runId: result.runId,
+          deletedRecords: result.actualDeletedRecords,
+          archivedRecords: result.actualArchivedRecords,
+          permanentDeletions: result.actualDeletedRecords,
+          manualBackupFilename: result.manualBackupFilename,
+          safetyBackupFilename: result.safetyBackupFilename,
+          auditVerified: result.auditVerified,
+          elapsedSeconds: result.elapsedSeconds,
+          message: 'Production cleanup completed and verified successfully.'
+        }
+      } finally {
+        cleanupOperationRunning = false
+      }
+    }
+  )
 
   // Create manual database backup
   ipcMain.handle('backups:create', async (event: IpcMainInvokeEvent) => {

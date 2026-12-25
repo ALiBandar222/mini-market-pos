@@ -2692,6 +2692,70 @@ AND sm.created_at < $3::timestamptz`,
       [batchId, startAt, endAt]
     ),
 
+    // Archived modern ledger quantity history.
+    // Financial FIFO summaries are retained separately.
+    pool.query(
+      `SELECT
+         'archived_summary'::text AS event_type,
+
+         'ledger-archive-' || als.id::text AS id,
+
+         als.last_movement_at AS created_at,
+
+         als.last_movement_id::text AS history_sort_id,
+
+         ABS(als.quantity_change)::numeric AS quantity,
+         als.quantity_change::numeric AS quantity_change,
+
+         als.previous_quantity::numeric AS previous_quantity,
+         als.resulting_quantity::numeric AS new_quantity,
+
+         NULL::numeric AS unit_cost_lbp,
+         NULL::numeric AS previous_cost_lbp,
+         NULL::numeric AS new_cost_lbp,
+
+         NULL::text AS supplier_name,
+         NULL::text AS invoice_number,
+         NULL::text AS receipt_number,
+         NULL::text AS cashier_name,
+         NULL::text AS admin_name,
+
+         CONCAT(
+           'Historical ledger summary: ',
+           als.original_record_count,
+           ' original movements. Period: ',
+           TO_CHAR(
+             als.first_movement_at AT TIME ZONE 'Asia/Beirut',
+             'YYYY-MM-DD HH24:MI:SS'
+           ),
+           ' to ',
+           TO_CHAR(
+             als.last_movement_at AT TIME ZONE 'Asia/Beirut',
+             'YYYY-MM-DD HH24:MI:SS'
+           ),
+           '. Historical unit cost is not available for this segment.',
+           CASE
+             WHEN als.first_movement_at < $2::timestamptz
+               OR als.last_movement_at >= $3::timestamptz
+             THEN ' Partial date-range overlap: quantities represent the entire archived segment.'
+             ELSE ''
+           END
+         ) AS reason,
+
+         NULL::text AS related_batch_id
+
+       FROM archived_batch_ledger_segments als
+
+       JOIN data_cleanup_runs dcr
+         ON dcr.id = als.cleanup_run_id
+
+       WHERE als.original_batch_id = $1
+         AND dcr.status = 'completed'
+         AND als.last_movement_at >= $2::timestamptz
+         AND als.first_movement_at < $3::timestamptz`,
+      [batchId, startAt, endAt]
+    ),
+
     // Archived legacy FIFO sales summaries
     pool.query(
       `SELECT
@@ -2749,6 +2813,7 @@ AND sm.created_at < $3::timestamptz`,
 
        WHERE abm.original_batch_id = $1
          AND dcr.status = 'completed'
+         AND abm.history_representation = 'legacy_fifo'
          AND abm.source_kind = 'standard_sale_allocation'
          AND abm.movement_type = 'sale'
          AND abm.first_movement_at >= $2::timestamptz
@@ -3669,8 +3734,8 @@ WHERE h.batch_id = $1
         return timeDifference
       }
 
-      const aId = String(a.id)
-      const bId = String(b.id)
+      const aId = String(a.history_sort_id ?? a.id)
+      const bId = String(b.history_sort_id ?? b.id)
 
       const aIsNumeric = /^\d+$/.test(aId)
       const bIsNumeric = /^\d+$/.test(bId)

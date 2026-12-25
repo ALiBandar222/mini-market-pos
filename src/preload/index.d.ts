@@ -402,6 +402,137 @@ interface CustomerDebtPaymentAudit {
 }
 
 interface POSApi {
+  // Historical data cleanup
+  getHistoricalCleanupStatus: () => Promise<{
+    databaseName: string
+    available: boolean
+    previewAvailable: boolean
+    executionAvailable: boolean
+    productionEnabled: boolean
+    testMode: boolean
+    rollbackOnly: boolean
+    busy: boolean
+    commitTestAvailable: boolean
+  }>
+
+  getHistoricalCleanupHistory: () => Promise<{
+    databaseName: string
+    totalReturned: number
+    records: {
+      id: string
+      cutoff_date: string
+      cutoff_at: string
+      timezone_name: string
+      executed_by: string
+      administrator_name: string
+      status: 'running' | 'completed' | 'failed'
+      backup_filename: string
+      backup_sha256: string
+      backup_verified_at: string
+      report_exports: unknown[]
+      preview_summary: Record<string, unknown>
+      deleted_record_counts: Record<string, unknown>
+      archived_record_counts: Record<string, unknown>
+      integrity_results: Record<string, unknown>
+      database_size_before_bytes: string | null
+      database_size_after_bytes: string | null
+      started_at: string
+      completed_at: string | null
+      error_message: string | null
+    }[]
+  }>
+
+  previewHistoricalCleanup: (cutoffDate: string) => Promise<{
+    databaseName: string
+    cutoffDate: string
+    totals: {
+      standardDeletedRecords: number
+      standardArchivedRecords: number
+      modernLedgerRecords: number
+      modernLedgerSegments: number
+      totalDeletedRecords: number
+      totalArchivedRecords: number
+      netRecordReduction: number
+      hasEligibleRecords: boolean
+    }
+    previewId: string | null
+    createdAt: string | null
+    expiresAt: string | null
+    deletionAvailable: boolean
+    testMode: true
+    rollbackOnly: true
+    executionAvailable: boolean
+  }>
+
+  executeHistoricalCleanup: (request: {
+    cutoffDate: string
+    previewId: string
+    manualBackupFilename: string
+    reportExportsConfirmed: boolean
+    deletionConfirmed: boolean
+  }) => Promise<{
+    success: boolean
+    testMode: true
+    rollbackCompleted: true
+    commitCompleted: false
+    databaseName: string
+    cutoffDate: string
+    deletedRecords: number
+    archivedRecords: number
+    permanentDeletions: 0
+    manualBackupFilename: string
+    safetyBackupFilename: string
+    elapsedSeconds: number
+    message: string
+  }>
+
+  executeHistoricalCleanupCommitTest: (request: {
+    cutoffDate: string
+    previewId: string
+    manualBackupFilename: string
+    reportExportsConfirmed: boolean
+    deletionConfirmed: boolean
+  }) => Promise<{
+    success: boolean
+    testMode: true
+    rollbackCompleted: false
+    commitCompleted: true
+    databaseName: string
+    cutoffDate: string
+    runId: string
+    deletedRecords: number
+    archivedRecords: number
+    manualBackupFilename: string
+    safetyBackupFilename: string
+    auditVerified: boolean
+    elapsedSeconds: number
+    message: string
+  }>
+
+  executeHistoricalCleanupProductionCommit: (request: {
+    cutoffDate: string
+    previewId: string
+    manualBackupFilename: string
+    reportExportsConfirmed: boolean
+    deletionConfirmed: boolean
+  }) => Promise<{
+    success: boolean
+    testMode: false
+    rollbackCompleted: false
+    commitCompleted: true
+    databaseName: string
+    cutoffDate: string
+    runId: string
+    deletedRecords: number
+    archivedRecords: number
+    permanentDeletions: number
+    manualBackupFilename: string
+    safetyBackupFilename: string
+    auditVerified: boolean
+    elapsedSeconds: number
+    message: string
+  }>
+
   // Customer display
   setCustomerDisplayWelcome: () => Promise<{
     success: boolean

@@ -1999,7 +1999,96 @@ CHECK (batch_type IN ('opening', 'purchase', 'adjustment')),
   // ==========================================
 
   await pool.query(`
-    CREATE TABLE IF NOT EXISTS archived_stock_movements (
+    CREATE TABLE IF NOT EXISTS archived_batch_ledger_segments (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+
+    cleanup_run_id BIGINT NOT NULL
+        REFERENCES data_cleanup_runs(id)
+        ON DELETE RESTRICT,
+
+    original_batch_id BIGINT NOT NULL
+        CHECK (original_batch_id > 0),
+
+    product_id BIGINT NOT NULL
+        REFERENCES products(id)
+        ON DELETE RESTRICT,
+
+    previous_quantity NUMERIC NOT NULL
+        CHECK (previous_quantity >= 0),
+
+    quantity_change NUMERIC NOT NULL,
+
+    resulting_quantity NUMERIC NOT NULL
+        CHECK (resulting_quantity >= 0),
+
+    first_movement_id BIGINT NOT NULL
+        CHECK (first_movement_id > 0),
+
+    last_movement_id BIGINT NOT NULL
+        CHECK (last_movement_id > 0),
+
+    first_movement_at TIMESTAMPTZ NOT NULL,
+
+    last_movement_at TIMESTAMPTZ NOT NULL,
+
+    original_record_count BIGINT NOT NULL
+        CHECK (original_record_count > 0),
+
+    archived_at TIMESTAMPTZ NOT NULL
+        DEFAULT NOW(),
+
+    CONSTRAINT archived_ledger_quantity_balance
+        CHECK (
+            previous_quantity + quantity_change
+            = resulting_quantity
+        ),
+
+    CONSTRAINT archived_ledger_chronological_order
+        CHECK (
+            (first_movement_at, first_movement_id)
+            <=
+            (last_movement_at, last_movement_id)
+        ),
+
+    CONSTRAINT archived_ledger_single_record_consistency
+        CHECK (
+            (
+                original_record_count = 1
+                AND first_movement_id = last_movement_id
+                AND first_movement_at = last_movement_at
+            )
+            OR
+            (
+                original_record_count > 1
+                AND first_movement_id <> last_movement_id
+            )
+        ),
+
+    CONSTRAINT archived_ledger_unique_first_movement
+        UNIQUE (first_movement_id),
+
+    CONSTRAINT archived_ledger_unique_last_movement
+        UNIQUE (last_movement_id)
+);
+
+CREATE INDEX IF NOT EXISTS archived_ledger_batch_history_idx
+ON archived_batch_ledger_segments (
+    original_batch_id,
+    first_movement_at,
+    first_movement_id
+);
+
+CREATE INDEX IF NOT EXISTS archived_ledger_cleanup_run_idx
+ON archived_batch_ledger_segments (
+    cleanup_run_id
+);
+
+CREATE INDEX IF NOT EXISTS archived_ledger_product_idx
+ON archived_batch_ledger_segments (
+    product_id
+);
+
+CREATE TABLE IF NOT EXISTS archived_stock_movements (
       id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 
       cleanup_run_id BIGINT NOT NULL
@@ -2309,4 +2398,74 @@ CHECK (batch_type IN ('opening', 'purchase', 'adjustment')),
   `)
 
   console.log('Historical FIFO batch archive metadata initialized successfully.')
+
+  // Distinguish legacy FIFO history from modern ledger history.
+  await pool.query(`
+    ALTER TABLE public.archived_batch_movements
+      ADD COLUMN IF NOT EXISTS history_representation
+        VARCHAR(30) NOT NULL DEFAULT 'legacy_fifo';
+
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conrelid =
+          'public.archived_batch_movements'::regclass
+          AND conname =
+            'archived_batch_movements_history_rep_check'
+      ) THEN
+        ALTER TABLE public.archived_batch_movements
+          ADD CONSTRAINT archived_batch_movements_history_rep_check
+          CHECK (
+            history_representation IN (
+              'legacy_fifo',
+              'modern_ledger'
+            )
+          );
+      END IF;
+
+      IF EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conrelid =
+          'public.archived_batch_movements'::regclass
+          AND conname =
+            'archived_batch_movements_unique_group'
+          AND pg_get_constraintdef(oid) =
+            'UNIQUE (cleanup_run_id, original_batch_id, archive_year, source_kind, movement_type)'
+      ) THEN
+        ALTER TABLE public.archived_batch_movements
+          DROP CONSTRAINT archived_batch_movements_unique_group;
+
+        ALTER TABLE public.archived_batch_movements
+          ADD CONSTRAINT archived_batch_movements_unique_group
+          UNIQUE (
+            cleanup_run_id,
+            original_batch_id,
+            archive_year,
+            source_kind,
+            movement_type,
+            history_representation
+          );
+      END IF;
+
+      IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conrelid =
+          'public.archived_batch_movements'::regclass
+          AND conname =
+            'archived_batch_movements_unique_group'
+          AND pg_get_constraintdef(oid) =
+            'UNIQUE (cleanup_run_id, original_batch_id, archive_year, source_kind, movement_type, history_representation)'
+      ) THEN
+        RAISE EXCEPTION
+          'Unexpected FIFO archive uniqueness constraint';
+      END IF;
+    END $$;
+  `)
+
+  console.log('Historical FIFO history classification initialized successfully.')
+
 }

@@ -1480,6 +1480,7 @@ function Products(): React.JSX.Element {
       case 'quantity':
         return [
           'quantity_correction',
+          'archived_summary',
           'physical_reconciliation',
           'stock_addition',
           'opening_stock',
@@ -1491,7 +1492,7 @@ function Products(): React.JSX.Element {
         ].includes(event.event_type)
 
       case 'sales':
-        return ['sale', 'sale_correction', 'voided_sale'].includes(event.event_type)
+        return ['sale', 'sale_correction', 'voided_sale', 'archived_summary'].includes(event.event_type)
 
       default:
         return true
@@ -3479,6 +3480,9 @@ function Products(): React.JSX.Element {
                                 stock_addition: 'Stock Addition',
                                 stock_removal: 'Stock Removal',
                                 sale: 'Sale',
+                                archived_summary: String(event.id).startsWith('ledger-archive-')
+                                  ? 'Archived Ledger Summary'
+                                  : 'Archived FIFO Summary',
                                 expiry_correction: 'Expiry Correction',
                                 voided_sale: 'Voided Sale',
                                 cost_correction: 'Purchase Cost Correction',
@@ -3697,7 +3701,12 @@ function Products(): React.JSX.Element {
                                       <td>
                                         {event.receipt_number ? `#${event.receipt_number}` : '—'}
                                       </td>
-                                      <td>{labels[event.event_type] || event.event_type}</td>
+                                      <td>
+                                        {labels[event.event_type] || event.event_type}
+                                        {event.event_type === 'archived_summary' && (
+                                          <small>{event.reason || 'Historical sales summary'}</small>
+                                        )}
+                                      </td>
                                       <td>{event.quantity?.toLocaleString('en-US') ?? '—'}</td>
                                       <td>
                                         {event.event_type === 'sale'

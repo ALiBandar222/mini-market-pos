@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Save, RefreshCw, DollarSign, Database, Download, HardDrive, Clock } from 'lucide-react'
 import '../assets/settings.css'
+import HistoricalCleanupSettings from './HistoricalCleanupSettings'
 
 interface BackupFile {
   name: string
@@ -455,6 +456,16 @@ function Settings(): React.JSX.Element {
           </span>
         </div>
       </div>
+
+      <HistoricalCleanupSettings
+        backups={backups}
+        backupBusy={
+          backupLoading ||
+          backupCreating ||
+          verifyingBackup !== null ||
+          restoringBackup !== null
+        }
+      />
     </div>
   )
 }

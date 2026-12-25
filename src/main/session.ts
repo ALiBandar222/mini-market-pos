@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 export type UserRole = 'admin' | 'cashier'
 
 export interface UserSession {
@@ -9,6 +11,7 @@ export interface UserSession {
 
 interface StoredSession extends UserSession {
   lastActivityAt: number
+  sessionId: string
 }
 
 const SESSION_TIMEOUT_MS = 30 * 60 * 1000
@@ -18,7 +21,8 @@ const sessions = new Map<number, StoredSession>()
 export function createSession(windowId: number, session: UserSession): void {
   sessions.set(windowId, {
     ...session,
-    lastActivityAt: Date.now()
+    lastActivityAt: Date.now(),
+    sessionId: randomUUID()
   })
 }
 
@@ -61,6 +65,25 @@ export function requireRole(windowId: number, role: UserRole): UserSession {
     fullName: session.fullName,
     username: session.username,
     role: session.role
+  }
+}
+
+// Internal identity for sensitive administrator operations.
+// Never expose the session identifier through renderer IPC.
+export function getAdminSessionIdentity(windowId: number): {
+  userId: string
+  sessionId: string
+} {
+  const admin = requireRole(windowId, 'admin')
+  const session = sessions.get(windowId)
+
+  if (!session || session.userId !== admin.userId) {
+    throw new Error('Administrator session is unavailable.')
+  }
+
+  return {
+    userId: admin.userId,
+    sessionId: session.sessionId
   }
 }
 
