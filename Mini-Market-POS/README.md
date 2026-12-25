@@ -20,6 +20,7 @@ It covers the application architecture, database design, financial logic, invent
 | 08 | Backup and Recovery | Database backup, restoration and rollback |
 | 09 | Installation and Deployment | Windows installation and production setup |
 | 10 | Development History and Pending Work | Architecture decisions, limitations and future work |
+| 11 | Historical Data Cleanup | Administrator authorization, archive, integrity safeguards, testing and deployment |
 
 ## Documentation Status
 
@@ -49,3 +50,7 @@ Update the relevant technical document whenever significant application function
 The Markdown documents are the editable technical source.
 
 A consolidated PDF is maintained separately for technical handover and archiving.
+
+## Historical Data Cleanup Update
+
+The consolidated technical PDF now includes Chapter 11, and the administrator manual (PDF and Markdown) includes Section 14. The original ten technical documents remain unchanged. The feature was integrated in commit `ce6b6ad` on `main`. Production execution is enabled in the final release; local artificial-data rollback and commit tests passed. Burotika deployment is pending. The latest revision has not been runtime-tested with nonzero modern ledger candidates; earlier isolated testing passed. Manual backup and checked Excel exports are mandatory before administrator-authorized deletion.

@@ -21,6 +21,7 @@ operations, expenses, reports, settings and database backups.
 11. Expenses
 12. Financial Reports
 13. Settings and Backup & Recovery
+14. Historical Data Cleanup
 
 ## 1. Login and Dashboard
 
@@ -736,6 +737,43 @@ The displayed backup policy states that automatic daily backups are
 scheduled for 11:00 PM while Windows is running and the scheduled task
 can execute. The system is intended to retain the latest 30 daily
 backups. Manual and safety backups must not be automatically deleted.
+
+
+
+## 14. Historical Data Cleanup
+
+Historical Data Cleanup is an administrator-only maintenance feature for removing eligible old operational records while protecting current inventory, outstanding customer debt and dependent transactions. It is not an automatic annual deletion process.
+
+### Before cleanup
+
+1. Open Settings and use Create Backup Now in Database Backup & Recovery. Verify the backup and retain an external copy. The selected manual backup must belong to the active database and be less than one hour old when cleanup is authorized.
+2. Open Reports, select the full historical period to be cleaned (for example, the completed financial year), and use Export Excel. Open and check the exported report before proceeding. Keep it outside the POS computer. Cleanup does not automatically generate the Excel report.
+3. Return to Settings > Historical Data Cleanup. Confirm that the active database is the intended production database, mini_market_db.
+
+### Preview historical data
+
+Select a cutoff date earlier than today and select Preview Historical Data. The cutoff is exclusive: records on or after that date are not eligible solely by age. The preview shows:
+- Standard records and Modern ledger records.
+- Total eligible records, Archive records and Net record reduction.
+- Preview expiry time. If the preview expires or the underlying data changes, generate a new preview.
+A zero-eligible preview means no cleanup is necessary. Record counts are not a promise of disk space reclaimed.
+
+### Confirm and execute
+
+1. Select the required manual backup from the list.
+2. Confirm that the financial reports have been exported and checked.
+3. Confirm that the preview has been reviewed and the requested cleanup is authorized.
+4. Select the permanent cleanup action and review the final confirmation. Proceed only if permanent deletion is intended.
+The system creates and verifies an additional safety backup, rechecks eligibility and protected records, archives eligible movement history and performs deletion within a controlled database transaction. Wait for the result. Do not close the application or repeat the operation while it is running.
+
+### Protected records and historical reports
+
+Active FIFO batches, unpaid and partially paid receipts, outstanding balances, open drawers, recent activity and required dependencies are protected. Eligible depleted batches and historical movement details may be removed or compacted. Current stock quantity and valuation must remain unchanged. Older paid receipts and related details may no longer appear in ordinary reports or receipt searches; use the saved Excel reports for the removed period. Archive summaries are not a complete receipt archive.
+
+### Cleanup History and errors
+
+History displays the latest three cleanup runs by default, including permanent cleanups and rollback simulations. All audit records are retained in the database. Review the result and safety backup filename. A simulation rolls back operational changes but retains its audit and backup files. The final production interface offers permanent cleanup rather than simulation when production execution is enabled.
+If the result is uncertain, do not repeat cleanup. Have the database and cleanup history verified first. A committed deletion cannot be undone by reinstalling the application; database recovery requires a controlled restoration and may affect newer transactions.
 
 ## Appendix --- Important Operating Rules
 
