@@ -227,8 +227,11 @@ export async function getProductBatches(
     JOIN data_cleanup_runs dcr
       ON dcr.id = abm.cleanup_run_id
     WHERE abm.original_batch_id = pb.id
-      AND abm.source_kind = 'standard_sale_allocation'
-      AND abm.movement_type = 'sale'
+AND abm.source_kind IN (
+  'standard_sale_allocation',
+  'offer_sale_allocation'
+)
+        AND abm.movement_type = 'sale'
       AND dcr.status = 'completed'
   ), 0)
 
@@ -2814,8 +2817,11 @@ AND sm.created_at < $3::timestamptz`,
        WHERE abm.original_batch_id = $1
          AND dcr.status = 'completed'
          AND abm.history_representation = 'legacy_fifo'
-         AND abm.source_kind = 'standard_sale_allocation'
-         AND abm.movement_type = 'sale'
+AND abm.source_kind IN (
+  'standard_sale_allocation',
+  'offer_sale_allocation'
+)
+           AND abm.movement_type = 'sale'
          AND abm.first_movement_at >= $2::timestamptz
          AND abm.last_movement_at < $3::timestamptz`,
       [batchId, startAt, endAt]

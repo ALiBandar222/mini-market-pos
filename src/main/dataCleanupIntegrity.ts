@@ -4,6 +4,7 @@ import {
   type CleanupTestRunAuthorization
 } from './dataCleanupPolicy'
 import { CLEANUP_TEST_DATABASES, isCleanupDatabaseAllowed } from './dataCleanupContext'
+import { cleanupCashFinancialCategorySql } from './dataCleanupCreditEligibility'
 import type { PoolClient } from 'pg'
 
 const integrityBaselineSql = `
@@ -80,20 +81,12 @@ WITH combined AS (
         movement_type::text AS movement_type,
         currency::text AS currency,
         direction::text AS direction,
-        CASE
-            WHEN reason LIKE 'Void reversal for Sale #%'
-                THEN 'void_reversal'
-            WHEN reason LIKE 'Correction settlement for Sale #%'
-                THEN 'correction_settlement'
-            WHEN reason LIKE 'Customer debt repayment for Sale #%'
-                THEN 'customer_debt_repayment'
-            ELSE 'other'
-        END AS financial_category,
+       ${cleanupCashFinancialCategorySql} AS financial_category,
         amount,
         1::bigint AS represented_count
-    FROM cash_movements
+    FROM cash_movements cm
 
-    UNION ALL
+UNION ALL
 
     SELECT
         a.drawer_id,
@@ -201,13 +194,16 @@ GROUP BY product_id;
 
 CREATE TEMP TABLE cleanup_baseline_fifo
 ON COMMIT DROP AS
+
 WITH combined AS (
+    -- Live ordinary allocations.
     SELECT
         batch_id,
         EXTRACT(
             YEAR FROM created_at
             AT TIME ZONE 'Asia/Beirut'
         )::integer AS archive_year,
+        'standard_sale_allocation'::text AS source_kind,
         quantity AS quantity_removed,
         quantity * unit_cost_lbp AS removed_cost_lbp,
         1::bigint AS represented_count
@@ -215,9 +211,26 @@ WITH combined AS (
 
     UNION ALL
 
+    -- Live offer component allocations.
+    SELECT
+        batch_id,
+        EXTRACT(
+            YEAR FROM created_at
+            AT TIME ZONE 'Asia/Beirut'
+        )::integer AS archive_year,
+        'offer_sale_allocation'::text AS source_kind,
+        quantity AS quantity_removed,
+        quantity * unit_cost_lbp AS removed_cost_lbp,
+        1::bigint AS represented_count
+    FROM sale_offer_component_allocations
+
+    UNION ALL
+
+    -- Previously archived allocations.
     SELECT
         a.original_batch_id,
         a.archive_year,
+        a.source_kind::text,
         a.quantity_removed,
         a.removed_cost_lbp,
         a.original_record_count
@@ -225,17 +238,22 @@ WITH combined AS (
     JOIN data_cleanup_runs r
         ON r.id = a.cleanup_run_id
     WHERE r.status = 'completed'
-      AND a.source_kind = 'standard_sale_allocation'
+      AND a.source_kind IN (
+        'standard_sale_allocation',
+        'offer_sale_allocation'
+      )
       AND a.movement_type = 'sale'
 )
+
 SELECT
     batch_id,
     archive_year,
+    source_kind,
     SUM(quantity_removed) AS quantity_removed,
     SUM(removed_cost_lbp) AS removed_cost_lbp,
     SUM(represented_count) AS represented_count
 FROM combined
-GROUP BY batch_id, archive_year;
+GROUP BY batch_id, archive_year, source_kind;
 
 CREATE TEMP TABLE cleanup_baseline_supplier_purchases
 ON COMMIT DROP AS
@@ -484,8 +502,8 @@ WHERE NOT EXISTS (
                 IS DISTINCT FROM ml.resulting_quantity
              OR pbm.created_at
                 IS DISTINCT FROM ml.created_at
-             OR pbm.source_type
-                IS DISTINCT FROM 'sale_batch_allocation'
+OR pbm.source_type
+   IS DISTINCT FROM ml.source_type
              OR pbm.movement_type
                 IS DISTINCT FROM 'sale'
         ) AS candidate_content_mismatches,

@@ -45,8 +45,7 @@ export function requireProductionCleanupEnabled(): void {
  * This switch does not authorize deletion by itself.
  */
 
-
-export const PRODUCTION_CLEANUP_ENABLED: boolean = true
+export const PRODUCTION_CLEANUP_ENABLED: boolean = false
 
 export function isProductionCleanupEnabled(): boolean {
   return PRODUCTION_CLEANUP_ENABLED === true

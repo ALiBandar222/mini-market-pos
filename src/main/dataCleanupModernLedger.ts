@@ -5,8 +5,9 @@ import {
 import { isCleanupDatabaseAllowed, requireVerifiedCleanupTransaction } from './dataCleanupContext'
 
 import type { CleanupDatabaseIdentity } from './dataCleanupDatabaseIdentity'
-
+import { settledCreditEligibilitySql } from './dataCleanupCreditEligibility'
 import type { PoolClient } from 'pg'
+import { offerReceiptEligibilitySql } from './dataCleanupOfferEligibility'
 /**
  * Preliminary modern ledger candidates.
  *
@@ -15,7 +16,15 @@ import type { PoolClient } from 'pg'
  * Existing historical cleanup protections remain active.
  */
 export const modernLedgerCandidateSql = `
-WITH cutoff AS (
+WITH eligible_settled_credit_sales AS MATERIALIZED (
+    ${settledCreditEligibilitySql}
+),
+
+eligible_offer_sales AS MATERIALIZED (
+    ${offerReceiptEligibilitySql}
+),
+
+cutoff AS (
     SELECT
         $1::date::timestamp
         AT TIME ZONE 'Asia/Beirut' AS cutoff_at
@@ -44,19 +53,41 @@ standard_receipts AS (
           WHERE sal.sale_id = s.id
       )
 
-      AND NOT EXISTS (
-          SELECT 1
-          FROM customer_debt_payments dp
-          WHERE dp.sale_id = s.id
-      )
+ AND (
+    (
+        s.customer_id IS NULL
+        AND NOT EXISTS (
+            SELECT 1
+            FROM customer_debt_payments dp
+            WHERE dp.sale_id = s.id
+        )
+    )
+    OR EXISTS (
+        SELECT 1
+        FROM eligible_settled_credit_sales ec
+        WHERE ec.id = s.id
+    )
+)
 
-      AND NOT EXISTS (
-          SELECT 1
-          FROM sale_items si
-          JOIN sale_offer_snapshots os
-            ON os.sale_item_id = si.id
-          WHERE si.sale_id = s.id
-      )
+      AND (
+    NOT EXISTS (
+        SELECT 1
+        FROM sale_items si
+        LEFT JOIN sale_offer_snapshots os
+          ON os.sale_item_id = si.id
+        WHERE si.sale_id = s.id
+          AND (
+            si.offer_id IS NOT NULL
+            OR os.id IS NOT NULL
+          )
+    )
+
+    OR EXISTS (
+        SELECT 1
+        FROM eligible_offer_sales eo
+        WHERE eo.id = s.id
+    )
+)
 
       AND NOT EXISTS (
           SELECT 1
@@ -80,8 +111,15 @@ standard_receipts AS (
                 OR pd.status IS DISTINCT FROM 'closed'
                 OR pd.closed_at IS NULL
                 OR pd.closed_at >= c.cutoff_at
-                OR cm.customer_debt_payment_id IS NOT NULL
-            )
+OR (
+    cm.customer_debt_payment_id IS NOT NULL
+    AND NOT EXISTS (
+        SELECT 1
+        FROM eligible_settled_credit_sales ec
+        WHERE ec.id = s.id
+    )
+)
+                )
       )
 
       AND NOT EXISTS (
@@ -94,18 +132,47 @@ standard_receipts AS (
 ),
 
 receipt_allocations AS (
+    -- Ordinary product allocations.
     SELECT
         si.sale_id,
         a.id AS allocation_id,
+        'sale_batch_allocation'::text AS source_type,
         a.batch_id,
+        si.product_id,
         a.quantity,
         a.unit_cost_lbp,
         a.created_at
+
     FROM standard_receipts sr
     JOIN sale_items si
       ON si.sale_id = sr.id
     JOIN sale_batch_allocations a
       ON a.sale_item_id = si.id
+
+    UNION ALL
+
+    -- Offer component allocations.
+    SELECT
+        si.sale_id,
+        a.id AS allocation_id,
+        'sale_offer_component_allocation'::text AS source_type,
+        a.batch_id,
+        ocs.product_id,
+        a.quantity,
+        a.unit_cost_lbp,
+        a.created_at
+
+    FROM standard_receipts sr
+    JOIN eligible_offer_sales eo
+      ON eo.id = sr.id
+    JOIN sale_items si
+      ON si.sale_id = sr.id
+    JOIN sale_offer_snapshots os
+      ON os.sale_item_id = si.id
+    JOIN sale_offer_component_snapshots ocs
+      ON ocs.snapshot_id = os.id
+    JOIN sale_offer_component_allocations a
+      ON a.component_snapshot_id = ocs.id
 ),
 
 matched_ledger AS (
@@ -113,8 +180,9 @@ matched_ledger AS (
         pbm.id AS ledger_id,
         pbm.sale_id,
         pbm.batch_id,
-        pbm.source_id AS allocation_id,
-        pbm.stock_movement_id,
+       pbm.source_id AS allocation_id,
+pbm.source_type,
+pbm.stock_movement_id,
         pbm.previous_quantity,
         pbm.quantity_change,
         pbm.resulting_quantity,
@@ -128,16 +196,22 @@ matched_ledger AS (
     JOIN product_batch_movements pbm
       ON pbm.sale_id = sr.id
     JOIN receipt_allocations a
-      ON a.allocation_id = pbm.source_id
-     AND a.sale_id = pbm.sale_id
-     AND a.batch_id = pbm.batch_id
+  ON a.allocation_id = pbm.source_id
+ AND a.source_type = pbm.source_type
+ AND a.sale_id = pbm.sale_id
+ AND a.batch_id = pbm.batch_id
     JOIN product_batches b
       ON b.id = pbm.batch_id
     JOIN stock_movements sm
       ON sm.id = pbm.stock_movement_id
     CROSS JOIN cutoff c
-    WHERE pbm.source_type = 'sale_batch_allocation'
-      AND pbm.movement_type = 'sale'
+WHERE pbm.source_type IN (
+    'sale_batch_allocation',
+    'sale_offer_component_allocation'
+)
+AND pbm.movement_type = 'sale'
+AND b.product_id = a.product_id
+AND sm.movement_type = 'sale'
       AND pbm.created_at < c.cutoff_at
       AND a.created_at < c.cutoff_at
       AND sm.created_at < c.cutoff_at
@@ -184,8 +258,40 @@ eligible_receipts AS (
               SELECT COUNT(*)
               FROM matched_ledger ml
               WHERE ml.allocation_id = a.allocation_id
+  AND ml.source_type = a.source_type
+  AND ml.sale_id = a.sale_id
           ) <> 1
     )
+
+    AND NOT EXISTS (
+    SELECT 1
+    FROM receipt_allocations a
+    WHERE a.sale_id = sr.id
+      AND (
+          SELECT COUNT(*)
+          FROM product_batch_movements pbm
+          WHERE pbm.source_type = a.source_type
+            AND pbm.source_id = a.allocation_id
+      ) <> 1
+)
+
+AND NOT EXISTS (
+    SELECT 1
+    FROM matched_ledger ml
+    JOIN stock_movements sm
+      ON sm.id = ml.stock_movement_id
+    WHERE ml.sale_id = sr.id
+      AND (
+          sm.quantity_change IS DISTINCT FROM (
+              SELECT SUM(own.quantity_change)
+              FROM matched_ledger own
+              WHERE own.stock_movement_id = ml.stock_movement_id
+                AND own.sale_id = sr.id
+          )
+          OR sm.quantity_before + sm.quantity_change
+             IS DISTINCT FROM sm.quantity_after
+      )
+)
 
     AND NOT EXISTS (
         SELECT 1
@@ -407,8 +513,11 @@ export async function materializeModernLedgerCandidates(
 
   await client.query(`
     CREATE UNIQUE INDEX cleanup_modern_ledger_allocation_idx
-    ON pg_temp.cleanup_modern_ledger_candidates (allocation_id)
-  `)
+ON pg_temp.cleanup_modern_ledger_candidates (
+    source_type,
+    allocation_id
+)
+      `)
 
   await client.query(
     `
@@ -923,7 +1032,9 @@ AND (
         WHERE p.id IS NULL
            OR p.batch_id IS DISTINCT FROM c.batch_id
            OR p.sale_id IS DISTINCT FROM c.sale_id
-           OR p.source_id IS DISTINCT FROM c.allocation_id
+OR p.source_id IS DISTINCT FROM c.allocation_id
+OR p.source_type IS DISTINCT FROM c.source_type
+OR p.movement_type IS DISTINCT FROM 'sale'
            OR p.stock_movement_id
               IS DISTINCT FROM c.stock_movement_id
            OR p.previous_quantity
@@ -1044,13 +1155,18 @@ export async function archiveAndDeleteModernLedgerForTest(
         LEFT JOIN pg_temp.cleanup_candidate_sales s
           ON s.id = ml.sale_id
         LEFT JOIN pg_temp.cleanup_candidate_fifo f
-          ON f.id = ml.allocation_id
-         AND f.batch_id = ml.batch_id
-        LEFT JOIN pg_temp.cleanup_candidate_stock sm
-          ON sm.id = ml.stock_movement_id
-        WHERE s.id IS NULL
-           OR f.id IS NULL
-           OR sm.id IS NULL
+  ON ml.source_type = 'sale_batch_allocation'
+ AND f.id = ml.allocation_id
+ AND f.batch_id = ml.batch_id
+LEFT JOIN pg_temp.cleanup_candidate_offer_allocations fo
+  ON ml.source_type = 'sale_offer_component_allocation'
+ AND fo.id = ml.allocation_id
+ AND fo.batch_id = ml.batch_id
+LEFT JOIN pg_temp.cleanup_candidate_stock sm
+  ON sm.id = ml.stock_movement_id
+WHERE s.id IS NULL
+   OR (f.id IS NULL AND fo.id IS NULL)
+   OR sm.id IS NULL
       ) AS incomplete_candidates,
 
       (
@@ -1085,6 +1201,12 @@ export async function archiveAndDeleteModernLedgerForTest(
             WHERE pbm.source_type = 'sale_batch_allocation'
               AND f.id = pbm.source_id
           )
+              OR EXISTS (
+  SELECT 1
+  FROM pg_temp.cleanup_candidate_offer_allocations fo
+  WHERE pbm.source_type = 'sale_offer_component_allocation'
+    AND fo.id = pbm.source_id
+)
           OR EXISTS (
             SELECT 1
             FROM pg_temp.cleanup_candidate_batches b
@@ -1092,6 +1214,17 @@ export async function archiveAndDeleteModernLedgerForTest(
           )
         )
       ) AS retained_dependency_conflicts,
+       (
+  SELECT COUNT(*)
+  FROM pg_temp.cleanup_candidate_offer_allocations fo
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM pg_temp.cleanup_modern_ledger_candidates ml
+    WHERE ml.source_type = 'sale_offer_component_allocation'
+      AND ml.allocation_id = fo.id
+      AND ml.batch_id = fo.batch_id
+  )
+) AS unrepresented_offer_allocations,
 
       (
         SELECT COUNT(*)
@@ -1108,6 +1241,7 @@ export async function archiveAndDeleteModernLedgerForTest(
     Number(expected.incomplete_candidates) !== 0 ||
     Number(expected.affected_batches_selected) !== 0 ||
     Number(expected.retained_dependency_conflicts) !== 0 ||
+    Number(expected.unrepresented_offer_allocations) !== 0 ||
     Number(expected.existing_run_segments) !== 0
   ) {
     throw new Error('Modern ledger deletion preflight failed.')
@@ -1156,7 +1290,11 @@ export async function archiveAndDeleteModernLedgerForTest(
     WHERE pbm.id = ml.ledger_id
       AND pbm.batch_id = ml.batch_id
       AND pbm.sale_id = ml.sale_id
-      AND pbm.source_type = 'sale_batch_allocation'
+      AND pbm.source_type = ml.source_type
+AND ml.source_type IN (
+  'sale_batch_allocation',
+  'sale_offer_component_allocation'
+)
       AND pbm.source_id = ml.allocation_id
       AND pbm.stock_movement_id = ml.stock_movement_id
       AND pbm.movement_type = 'sale'

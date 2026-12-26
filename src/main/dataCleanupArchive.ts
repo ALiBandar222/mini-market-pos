@@ -239,9 +239,9 @@ export async function insertCleanupArchivesForTest(
       b.product_id,
       b.purchase_item_id,
       b.batch_type,
-      s.archive_year,
-      'standard_sale_allocation',
-      'sale',
+s.archive_year,
+s.source_kind,
+'sale',
       b.original_quantity,
       b.remaining_quantity,
       b.unit_cost_lbp,
@@ -369,7 +369,7 @@ export async function insertCleanupArchivesForTest(
         b.purchase_item_id,
         b.batch_type::text,
         s.archive_year,
-        'standard_sale_allocation'::text AS source_kind,
+s.source_kind::text AS source_kind,
         'sale'::text AS movement_type,
         b.original_quantity,
         b.remaining_quantity,
@@ -539,10 +539,22 @@ export async function insertCleanupArchivesForTest(
         SELECT COUNT(*) FROM cash_differences
       ) AS cash_content_mismatches,
 
-      (
-        SELECT COALESCE(SUM(original_record_count), 0)
-        FROM actual_fifo
-      ) AS represented_fifo_allocations,
+(
+  SELECT COALESCE(SUM(original_record_count), 0)
+  FROM actual_fifo
+) AS represented_fifo_allocations,
+
+(
+  SELECT COALESCE(SUM(original_record_count), 0)
+  FROM actual_fifo
+  WHERE source_kind = 'standard_sale_allocation'
+) AS represented_standard_fifo_allocations,
+
+(
+  SELECT COALESCE(SUM(original_record_count), 0)
+  FROM actual_fifo
+  WHERE source_kind = 'offer_sale_allocation'
+) AS represented_offer_fifo_allocations,
 
       (
         SELECT COALESCE(SUM(original_record_count), 0)
@@ -732,7 +744,10 @@ export async function insertCleanupArchivesForTest(
   }
 
   if (
-    Number(integrity.represented_fifo_allocations) !== candidates.fifo_allocations ||
+    Number(integrity.represented_fifo_allocations) !==
+      candidates.fifo_allocations + candidates.offer_allocations ||
+    Number(integrity.represented_standard_fifo_allocations) !== candidates.fifo_allocations ||
+    Number(integrity.represented_offer_fifo_allocations) !== candidates.offer_allocations ||
     Number(integrity.represented_stock_movements) !== candidates.stock_movements ||
     Number(integrity.represented_cash_movements) !== candidates.cash_movements
   ) {

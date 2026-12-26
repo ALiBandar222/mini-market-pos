@@ -580,8 +580,11 @@ export async function correctSupplierReturn(
         JOIN data_cleanup_runs dcr
           ON dcr.id = abm.cleanup_run_id
         WHERE abm.original_batch_id = $1
-          AND abm.source_kind = 'standard_sale_allocation'
-          AND abm.movement_type = 'sale'
+AND abm.source_kind IN (
+  'standard_sale_allocation',
+  'offer_sale_allocation'
+)
+            AND abm.movement_type = 'sale'
           AND dcr.status = 'completed'
       ), 0)
 

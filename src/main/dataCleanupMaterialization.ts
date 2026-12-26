@@ -68,7 +68,8 @@ CREATE TEMP TABLE cleanup_candidate_offer_components (
 ) ON COMMIT DROP;
 
 CREATE TEMP TABLE cleanup_candidate_offer_allocations (
-    id bigint PRIMARY KEY
+    id bigint PRIMARY KEY,
+    batch_id bigint NOT NULL
 ) ON COMMIT DROP;
 
 CREATE TEMP TABLE cleanup_candidate_offer_correction_lines (
@@ -90,19 +91,29 @@ CREATE TEMP TABLE cleanup_fifo_summaries (
     quantity_removed numeric NOT NULL,
     removed_cost_lbp numeric NOT NULL,
     first_movement_at timestamptz NOT NULL,
-    last_movement_at timestamptz NOT NULL,
-    history_representation text NOT NULL
+   last_movement_at timestamptz NOT NULL,
+
+source_kind text NOT NULL
+    CHECK (
+        source_kind IN (
+            'standard_sale_allocation',
+            'offer_sale_allocation'
+        )
+    ),
+
+history_representation text NOT NULL
         CHECK (
             history_representation IN (
                 'legacy_fifo',
                 'modern_ledger'
             )
         ),
-    PRIMARY KEY (
-        batch_id,
-        archive_year,
-        history_representation
-    )
+PRIMARY KEY (
+    batch_id,
+    archive_year,
+    source_kind,
+    history_representation
+)
 ) ON COMMIT DROP;
 
 CREATE TEMP TABLE cleanup_cash_summaries (
@@ -279,7 +290,8 @@ save_offer_components AS (
 
 save_offer_allocations AS (
     INSERT INTO cleanup_candidate_offer_allocations
-    SELECT id FROM candidate_offer_allocations
+    SELECT id, batch_id
+    FROM candidate_offer_allocations
     RETURNING id
 ),
 
@@ -319,10 +331,11 @@ save_fifo_summaries AS (
         original_record_count,
         quantity_removed,
         removed_cost_lbp,
-        first_movement_at,
-        last_movement_at,
-        history_representation
-    FROM fifo_archive_groups
+       first_movement_at,
+last_movement_at,
+source_kind,
+history_representation
+FROM fifo_archive_groups
     RETURNING original_record_count
 ),
 
@@ -665,24 +678,41 @@ export async function materializeCleanupCandidates(
     throw new Error('Materialized candidate counts do not match dependency counts.')
   }
 
-  // Offer archival is not implemented yet.
-  // Fail closed instead of deleting unsupported history.
+  // Offer corrections remain protected.
+  // Ordinary offer history requires verified modern ledger representation.
+  const hasOfferHistory =
+    counts.offer_snapshots !== 0 || counts.offer_components !== 0 || counts.offer_allocations !== 0
+
   if (
-    counts.offer_snapshots !== 0 ||
-    counts.offer_components !== 0 ||
-    counts.offer_allocations !== 0 ||
     counts.offer_correction_lines !== 0 ||
-    counts.offer_correction_allocations !== 0
+    counts.offer_correction_allocations !== 0 ||
+    (hasOfferHistory &&
+      (!includeModernLedger ||
+        counts.offer_snapshots === 0 ||
+        counts.offer_components === 0 ||
+        counts.offer_allocations === 0))
   ) {
-    throw new Error('Cleanup contains unsupported offer history.')
+    throw new Error('Cleanup contains unsupported or incomplete offer history.')
   }
 
   const representation = await client.query(`
     SELECT
-      (
-        SELECT COALESCE(SUM(original_record_count), 0)
-        FROM cleanup_fifo_summaries
-      ) AS fifo_count,
+     (
+  SELECT COALESCE(SUM(original_record_count), 0)
+  FROM cleanup_fifo_summaries
+) AS fifo_count,
+
+(
+  SELECT COALESCE(SUM(original_record_count), 0)
+  FROM cleanup_fifo_summaries
+  WHERE source_kind = 'standard_sale_allocation'
+) AS standard_fifo_count,
+
+(
+  SELECT COALESCE(SUM(original_record_count), 0)
+  FROM cleanup_fifo_summaries
+  WHERE source_kind = 'offer_sale_allocation'
+) AS offer_fifo_count,
       (
         SELECT COALESCE(SUM(original_record_count), 0)
         FROM cleanup_cash_summaries
@@ -702,7 +732,11 @@ export async function materializeCleanupCandidates(
   const represented = representation.rows[0]
 
   if (
-    parseCount(represented.fifo_count, 'fifo_count') !== counts.fifo_allocations ||
+    parseCount(represented.fifo_count, 'fifo_count') !==
+      counts.fifo_allocations + counts.offer_allocations ||
+    parseCount(represented.standard_fifo_count, 'standard_fifo_count') !==
+      counts.fifo_allocations ||
+    parseCount(represented.offer_fifo_count, 'offer_fifo_count') !== counts.offer_allocations ||
     parseCount(represented.cash_count, 'cash_count') !== counts.cash_movements ||
     parseCount(represented.stock_count, 'stock_count') !== counts.stock_movements ||
     parseCount(represented.invalid_stock_arithmetic, 'invalid_stock_arithmetic') !== 0
@@ -719,13 +753,19 @@ export async function materializeCleanupCandidates(
           LEFT JOIN pg_temp.cleanup_candidate_sales s
             ON s.id = ml.sale_id
           LEFT JOIN pg_temp.cleanup_candidate_fifo f
-            ON f.id = ml.allocation_id
-           AND f.batch_id = ml.batch_id
+  ON ml.source_type = 'sale_batch_allocation'
+ AND f.id = ml.allocation_id
+ AND f.batch_id = ml.batch_id
+
+LEFT JOIN pg_temp.cleanup_candidate_offer_allocations fo
+  ON ml.source_type = 'sale_offer_component_allocation'
+ AND fo.id = ml.allocation_id
+ AND fo.batch_id = ml.batch_id
           LEFT JOIN pg_temp.cleanup_candidate_stock sm
             ON sm.id = ml.stock_movement_id
-          WHERE s.id IS NULL
-             OR f.id IS NULL
-             OR sm.id IS NULL
+      WHERE s.id IS NULL
+   OR (f.id IS NULL AND fo.id IS NULL)
+   OR sm.id IS NULL
         ) AS incomplete_modern_candidates,
 
         (
@@ -759,18 +799,46 @@ export async function materializeCleanupCandidates(
           )
         ) AS retained_stock_ledger_references,
 
-        (
-          SELECT COUNT(*)
-          FROM product_batch_movements pbm
-          JOIN pg_temp.cleanup_candidate_fifo f
-            ON f.id = pbm.source_id
-          WHERE pbm.source_type = 'sale_batch_allocation'
-            AND NOT EXISTS (
-              SELECT 1
-              FROM pg_temp.cleanup_modern_ledger_candidates ml
-              WHERE ml.ledger_id = pbm.id
-            )
-        ) AS retained_fifo_ledger_references,
+(
+  SELECT COUNT(*)
+  FROM product_batch_movements pbm
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM pg_temp.cleanup_modern_ledger_candidates ml
+    WHERE ml.ledger_id = pbm.id
+  )
+  AND (
+    (
+      pbm.source_type = 'sale_batch_allocation'
+      AND EXISTS (
+        SELECT 1
+        FROM pg_temp.cleanup_candidate_fifo f
+        WHERE f.id = pbm.source_id
+      )
+    )
+    OR
+    (
+      pbm.source_type = 'sale_offer_component_allocation'
+      AND EXISTS (
+        SELECT 1
+        FROM pg_temp.cleanup_candidate_offer_allocations fo
+        WHERE fo.id = pbm.source_id
+      )
+    )
+  )
+) AS retained_fifo_ledger_references,
+
+(
+  SELECT COUNT(*)
+  FROM pg_temp.cleanup_candidate_offer_allocations fo
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM pg_temp.cleanup_modern_ledger_candidates ml
+    WHERE ml.source_type = 'sale_offer_component_allocation'
+      AND ml.allocation_id = fo.id
+      AND ml.batch_id = fo.batch_id
+  )
+) AS unrepresented_offer_allocations,
 
         (
           SELECT COUNT(*)
@@ -807,7 +875,8 @@ export async function materializeCleanupCandidates(
       'retained_sale_ledger_references',
       'retained_stock_ledger_references',
       'retained_fifo_ledger_references',
-      'retained_batch_ledger_references'
+      'retained_batch_ledger_references',
+      'unrepresented_offer_allocations'
     ]
 
     for (const key of requiredZeroKeys) {

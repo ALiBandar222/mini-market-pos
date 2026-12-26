@@ -1,11 +1,18 @@
-/**
+import {
+  settledCreditEligibilitySql,
+  cleanupCashFinancialCategorySql
+} from './dataCleanupCreditEligibility' /**
  * Shared historical cleanup eligibility calculations.
  *
  * Both preview and execution must use this same SQL.
  * The caller supplies the cutoff date as parameter $1.
  */
 export const cleanupCandidateSql = `
-WITH protected_drawers AS (
+WITH eligible_settled_credit_sales AS MATERIALIZED (
+    ${settledCreditEligibilitySql}
+  ),
+
+  protected_drawers AS (
     SELECT id
     FROM cash_drawers
     WHERE status IS DISTINCT FROM 'closed'
@@ -73,6 +80,36 @@ WITH protected_drawers AS (
   ),
 
 protected_sales AS (
+
+    -- Offer receipts require verified modern ledger candidates.
+    SELECT si.sale_id
+    FROM sale_items si
+    LEFT JOIN sale_offer_snapshots os
+      ON os.sale_item_id = si.id
+    WHERE (
+      si.offer_id IS NOT NULL
+      OR os.id IS NOT NULL
+    )
+
+    UNION
+
+    SELECT s.id AS sale_id
+    FROM sales s
+    WHERE (
+      s.customer_id IS NOT NULL
+      OR EXISTS (
+        SELECT 1
+        FROM customer_debt_payments dp
+        WHERE dp.sale_id = s.id
+      )
+    )
+    AND NOT EXISTS (
+      SELECT 1
+      FROM eligible_settled_credit_sales ec
+      WHERE ec.id = s.id
+    )
+
+    UNION
 
     SELECT si.sale_id
     FROM sale_batch_allocations sba
@@ -343,8 +380,15 @@ WHERE sale_id IS NOT NULL
     FROM cash_movements cm
     WHERE cm.sale_id IS NOT NULL
       AND (
-        cm.customer_debt_payment_id IS NOT NULL
-        OR cm.movement_type IS NULL
+       (
+  cm.customer_debt_payment_id IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1
+    FROM eligible_settled_credit_sales ec
+    WHERE ec.id = cm.sale_id
+  )
+)
+OR cm.movement_type IS NULL
         OR cm.movement_type NOT IN ('sale_payment', 'change_returned')
         OR cm.currency IS NULL
         OR cm.currency NOT IN ('USD', 'LBP')
@@ -358,15 +402,20 @@ WHERE sale_id IS NOT NULL
 
     UNION
 
-    SELECT cdp.sale_id
-    FROM cash_movements cm
-    JOIN customer_debt_payments cdp
-      ON cdp.id = cm.customer_debt_payment_id
+   SELECT cdp.sale_id
+FROM cash_movements cm
+JOIN customer_debt_payments cdp
+  ON cdp.id = cm.customer_debt_payment_id
+WHERE NOT EXISTS (
+  SELECT 1
+  FROM eligible_settled_credit_sales ec
+  WHERE ec.id = cdp.sale_id
+)
 
-    UNION
+UNION
 
-    SELECT s.id AS sale_id
-    FROM valid_sale_references vsr
+SELECT s.id AS sale_id
+FROM valid_sale_references vsr
     JOIN sales s ON s.sale_number = vsr.sale_number
   ),
 
@@ -618,10 +667,31 @@ WHERE sale_id IS NOT NULL
       ON csi.id = a.sale_item_id
   ),
 
+    candidate_offer_snapshots AS MATERIALIZED (
+    SELECT os.id
+    FROM sale_offer_snapshots os
+    JOIN sale_items si ON si.id = os.sale_item_id
+    JOIN candidate_sales cs ON cs.id = si.sale_id
+  ),
+
+  candidate_offer_components AS MATERIALIZED (
+    SELECT ocs.id
+    FROM sale_offer_component_snapshots ocs
+    JOIN candidate_offer_snapshots os ON os.id = ocs.snapshot_id
+  ),
+
+  candidate_offer_allocations AS MATERIALIZED (
+    SELECT a.id, a.batch_id
+    FROM sale_offer_component_allocations a
+    JOIN candidate_offer_components ocs ON ocs.id = a.component_snapshot_id
+  ),
+
     fifo_archive_candidates AS MATERIALIZED (
     SELECT
-      a.id AS allocation_id,
-      a.batch_id,
+a.id AS allocation_id,
+'sale_batch_allocation'::text AS source_type,
+'standard_sale_allocation'::text AS source_kind,
+a.batch_id,
       si.sale_id,
       pb.product_id,
       pb.remaining_quantity,
@@ -642,16 +712,48 @@ WHERE sale_id IS NOT NULL
     JOIN sale_items si
       ON si.id = a.sale_item_id
 
-    JOIN product_batches pb
-      ON pb.id = a.batch_id
-  ),
+JOIN product_batches pb
+  ON pb.id = a.batch_id
+
+UNION ALL
+
+SELECT
+  a.id AS allocation_id,
+  'sale_offer_component_allocation'::text AS source_type,
+  'offer_sale_allocation'::text AS source_kind,
+  a.batch_id,
+  si.sale_id,
+  pb.product_id,
+  pb.remaining_quantity,
+  a.quantity,
+  a.unit_cost_lbp,
+  a.quantity * a.unit_cost_lbp AS total_cost_lbp,
+  a.created_at,
+  EXTRACT(
+    YEAR FROM a.created_at
+    AT TIME ZONE 'Asia/Beirut'
+  )::integer AS archive_year
+
+FROM candidate_offer_allocations coa
+JOIN sale_offer_component_allocations a
+  ON a.id = coa.id
+JOIN sale_offer_component_snapshots ocs
+  ON ocs.id = a.component_snapshot_id
+JOIN sale_offer_snapshots os
+  ON os.id = ocs.snapshot_id
+JOIN sale_items si
+  ON si.id = os.sale_item_id
+JOIN product_batches pb
+  ON pb.id = a.batch_id
+),
 
   fifo_archive_groups AS MATERIALIZED (
     SELECT
       batch_id,
       product_id,
-      archive_year,
-      remaining_quantity,
+     archive_year,
+source_kind,
+remaining_quantity,
 
       COUNT(*)::bigint AS original_record_count,
 
@@ -669,6 +771,7 @@ WHERE sale_id IS NOT NULL
       batch_id,
       product_id,
       archive_year,
+      source_kind,
       remaining_quantity
   ),
 
@@ -721,8 +824,12 @@ WHERE sale_id IS NOT NULL
 
       CASE
         WHEN r.status IS DISTINCT FROM 'completed'
-          OR a.source_kind IS DISTINCT FROM 'standard_sale_allocation'
-          OR a.movement_type IS DISTINCT FROM 'sale'
+OR a.source_kind IS NULL
+OR a.source_kind NOT IN (
+  'standard_sale_allocation',
+  'offer_sale_allocation'
+)
+            OR a.movement_type IS DISTINCT FROM 'sale'
           OR a.original_record_count <= 0
           OR a.quantity_removed IS NULL
           OR a.quantity_removed <= 0
@@ -782,10 +889,33 @@ WHERE sale_id IS NOT NULL
     FROM existing_fifo_archive_rows
 
     WHERE cleanup_status = 'completed'
-      AND source_kind = 'standard_sale_allocation'
-      AND movement_type = 'sale'
+AND source_kind IN (
+  'standard_sale_allocation',
+  'offer_sale_allocation'
+)
+        AND movement_type = 'sale'
 
     GROUP BY original_batch_id
+  ),
+
+live_fifo_allocations AS MATERIALIZED (
+    SELECT
+      id,
+      'sale_batch_allocation'::text AS source_type,
+      batch_id,
+      quantity,
+      unit_cost_lbp
+    FROM sale_batch_allocations
+
+    UNION ALL
+
+    SELECT
+      id,
+      'sale_offer_component_allocation'::text AS source_type,
+      batch_id,
+      quantity,
+      unit_cost_lbp
+    FROM sale_offer_component_allocations
   ),
 
   original_live_fifo_totals AS MATERIALIZED (
@@ -795,7 +925,7 @@ WHERE sale_id IS NOT NULL
       SUM(quantity) AS quantity,
       SUM(quantity * unit_cost_lbp) AS total_cost
 
-    FROM sale_batch_allocations
+    FROM live_fifo_allocations
 
     GROUP BY batch_id
   ),
@@ -807,12 +937,14 @@ WHERE sale_id IS NOT NULL
       SUM(a.quantity) AS quantity,
       SUM(a.quantity * a.unit_cost_lbp) AS total_cost
 
-    FROM sale_batch_allocations a
+    FROM live_fifo_allocations a
 
-    LEFT JOIN candidate_fifo_allocations c
-      ON c.id = a.id
-
-    WHERE c.id IS NULL
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM fifo_archive_candidates c
+      WHERE c.allocation_id = a.id
+        AND c.source_type = a.source_type
+    )
 
     GROUP BY a.batch_id
   ),
@@ -889,9 +1021,9 @@ WHERE sale_id IS NOT NULL
   global_fifo_integrity_stats AS MATERIALIZED (
     SELECT
       (
-        SELECT COUNT(*)::int
-        FROM sale_batch_allocations
-      ) AS original_live_allocations,
+  SELECT COUNT(*)::int
+  FROM live_fifo_allocations
+) AS original_live_allocations,
 
       (
         SELECT COUNT(*)::int
@@ -902,8 +1034,11 @@ WHERE sale_id IS NOT NULL
         SELECT COALESCE(SUM(original_record_count), 0)::bigint
         FROM existing_fifo_archive_rows
         WHERE cleanup_status = 'completed'
-          AND source_kind = 'standard_sale_allocation'
-          AND movement_type = 'sale'
+AND source_kind IN (
+  'standard_sale_allocation',
+  'offer_sale_allocation'
+)
+            AND movement_type = 'sale'
       ) AS existing_archived_allocations,
 
       (
@@ -954,10 +1089,10 @@ WHERE sale_id IS NOT NULL
 
   fifo_compaction_stats AS (
     SELECT
-      (
-        SELECT COUNT(*)::int
-        FROM candidate_fifo_allocations
-      ) AS candidate_allocations,
+(
+  SELECT COUNT(*)::int
+  FROM fifo_archive_candidates
+) AS candidate_allocations,
 
       (
         SELECT COUNT(*)::int
@@ -1068,20 +1203,20 @@ WHERE sale_id IS NOT NULL
           'voided_sale'
         )
       ) + (
-        SELECT COUNT(DISTINCT f.allocation_id)::int
+SELECT COUNT(DISTINCT (f.source_type, f.allocation_id))::int
         FROM fifo_archive_candidates f
         JOIN product_batch_movements pbm
           ON pbm.source_id = f.allocation_id
-         AND pbm.source_type = 'sale_batch_allocation'
+AND pbm.source_type = f.source_type
       ) AS ledger_conflicts,
 
-      (
-        SELECT COUNT(*)::int
-        FROM candidate_fifo_allocations
-      ) - (
-        SELECT COUNT(*)::int
-        FROM fifo_archive_groups
-      ) AS net_records_removed
+(
+  SELECT COUNT(*)::int
+  FROM fifo_archive_candidates
+) - (
+  SELECT COUNT(*)::int
+  FROM fifo_archive_groups
+) AS net_records_removed
   ),
 
   candidate_cash_links AS MATERIALIZED (
@@ -1105,15 +1240,17 @@ WHERE sale_id IS NOT NULL
   cash_compaction_candidates AS MATERIALIZED (
     SELECT cm.id, cm.drawer_id, cm.user_id, cm.created_at,
       cm.movement_type, cm.currency, cm.direction, cm.amount,
-      CASE
-        WHEN cm.reason LIKE 'Void reversal for Sale #%' THEN 'void_reversal'
-        WHEN cm.reason LIKE 'Correction settlement for Sale #%' THEN 'correction_settlement'
-        WHEN cm.reason LIKE 'Customer debt repayment for Sale #%' THEN 'customer_debt_repayment'
-        ELSE 'other'
-      END AS financial_category,
-      (cm.created_at IS NULL OR cm.created_at >= $1::date
-        OR cm.customer_debt_payment_id IS NOT NULL
-        OR cm.movement_type IS NULL
+   ${cleanupCashFinancialCategorySql} AS financial_category,
+(cm.created_at IS NULL OR cm.created_at >= $1::date
+       OR (
+  cm.customer_debt_payment_id IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1
+    FROM eligible_settled_credit_sales ec
+    WHERE ec.id = cm.sale_id
+  )
+)
+OR cm.movement_type IS NULL
         OR cm.movement_type NOT IN ('sale_payment', 'change_returned')
         OR cm.currency IS NULL OR cm.currency NOT IN ('USD', 'LBP')
         OR cm.direction IS NULL OR cm.direction NOT IN ('IN', 'OUT')
@@ -1287,15 +1424,7 @@ WHERE sale_id IS NOT NULL
       cm.currency,
       cm.direction,
       cm.amount,
-      CASE
-        WHEN cm.reason LIKE 'Void reversal for Sale #%'
-          THEN 'void_reversal'
-        WHEN cm.reason LIKE 'Correction settlement for Sale #%'
-          THEN 'correction_settlement'
-        WHEN cm.reason LIKE 'Customer debt repayment for Sale #%'
-          THEN 'customer_debt_repayment'
-        ELSE 'other'
-      END AS financial_category,
+     ${cleanupCashFinancialCategorySql} AS financial_category,
       1::bigint AS represented_count
     FROM cash_movements cm
   ),
@@ -1688,25 +1817,6 @@ WHERE sale_id IS NOT NULL
         FROM cash_compaction_candidates
         WHERE invalid_candidate
       ) AS invalid_candidate_movements
-  ),
-
-  candidate_offer_snapshots AS MATERIALIZED (
-    SELECT os.id
-    FROM sale_offer_snapshots os
-    JOIN sale_items si ON si.id = os.sale_item_id
-    JOIN candidate_sales cs ON cs.id = si.sale_id
-  ),
-
-  candidate_offer_components AS MATERIALIZED (
-    SELECT ocs.id
-    FROM sale_offer_component_snapshots ocs
-    JOIN candidate_offer_snapshots os ON os.id = ocs.snapshot_id
-  ),
-
-  candidate_offer_allocations AS MATERIALIZED (
-    SELECT a.id, a.batch_id
-    FROM sale_offer_component_allocations a
-    JOIN candidate_offer_components ocs ON ocs.id = a.component_snapshot_id
   ),
 
   stock_sale_references AS MATERIALIZED (
@@ -3182,6 +3292,20 @@ export function buildModernAwareCleanupCandidateSql(): string {
     sql = sql.replace(pattern, replacement)
   }
 
+  // Release offer protection only for verified modern ledger receipts.
+  replaceExactlyOnce(
+    /(WHERE \(\s+si\.offer_id IS NOT NULL\s+OR os\.id IS NOT NULL\s+\))(\s+UNION)/g,
+    `$1
+    AND NOT EXISTS (
+      SELECT 1
+      FROM pg_temp.cleanup_modern_ledger_candidates ml
+      WHERE ml.sale_id = si.sale_id
+        AND ml.source_type = 'sale_offer_component_allocation'
+    )
+  $2`,
+    'verified offer receipt protection'
+  )
+
   // Release only the general stock protection.
   // Preserve the separate batch stock protection.
   replaceExactlyOnce(
@@ -3257,32 +3381,33 @@ export function buildReconciledModernCleanupCandidateSql(): string {
 
     sql = sql.replace(pattern, replacement)
   }
-
   // FIFO conflict: direct sale ledger references.
   replaceExactlyOnce(
-    /(WHERE pbm\.movement_type IN \(\s+'sale',\s+'sale_correction',\s+'voided_sale'\s+\))(\s+\) \+ \(\s+SELECT COUNT\(DISTINCT f\.allocation_id\)::int)/g,
+    /(WHERE pbm\.movement_type IN \(\s+'sale',\s+'sale_correction',\s+'voided_sale'\s+\))(\s+\) \+ \(\s+SELECT COUNT\(DISTINCT \(f\.source_type,\s*f\.allocation_id\)\)::int)/g,
     `$1
-        AND NOT EXISTS (
-          SELECT 1
-          FROM pg_temp.cleanup_modern_ledger_candidates ml
-          WHERE ml.ledger_id = pbm.id
-            AND ml.sale_id = f.sale_id
-        )
-      $2`,
+    AND NOT EXISTS (
+      SELECT 1
+      FROM pg_temp.cleanup_modern_ledger_candidates ml
+      WHERE ml.ledger_id = pbm.id
+        AND ml.sale_id = f.sale_id
+    )
+  $2`,
     'FIFO direct sale ledger conflicts'
   )
 
   // FIFO conflict: logical allocation references.
   replaceExactlyOnce(
-    /(JOIN product_batch_movements pbm\s+ON pbm\.source_id = f\.allocation_id\s+AND pbm\.source_type = 'sale_batch_allocation')(\s+\) AS ledger_conflicts)/g,
+    /(JOIN product_batch_movements pbm\s+ON pbm\.source_id = f\.allocation_id\s+AND pbm\.source_type = f\.source_type)(\s+\) AS ledger_conflicts)/g,
     `$1
-        WHERE NOT EXISTS (
-          SELECT 1
-          FROM pg_temp.cleanup_modern_ledger_candidates ml
-          WHERE ml.ledger_id = pbm.id
-            AND ml.allocation_id = f.allocation_id
-        )
-      $2`,
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM pg_temp.cleanup_modern_ledger_candidates ml
+      WHERE ml.ledger_id = pbm.id
+        AND ml.allocation_id = f.allocation_id
+        AND ml.source_type = f.source_type
+        AND ml.sale_id = f.sale_id
+    )
+  $2`,
     'FIFO logical allocation ledger conflicts'
   )
 
@@ -3327,8 +3452,10 @@ export function buildClassifiedCleanupCandidateSql(includeModernLedger = false):
         WHEN EXISTS (
           SELECT 1
           FROM pg_temp.cleanup_modern_ledger_candidates ml
-          WHERE ml.allocation_id = f.allocation_id
-            AND ml.batch_id = f.batch_id
+         WHERE ml.allocation_id = f.allocation_id
+  AND ml.source_type = f.source_type
+  AND ml.sale_id = f.sale_id
+  AND ml.batch_id = f.batch_id
         )
         THEN 'modern_ledger'
         ELSE 'legacy_fifo'
@@ -3357,8 +3484,9 @@ export function buildClassifiedCleanupCandidateSql(includeModernLedger = false):
     SELECT
       batch_id,
       product_id,
-      archive_year,
-      remaining_quantity,
+archive_year,
+source_kind,
+remaining_quantity,
       COUNT(*)::bigint AS original_record_count,
       SUM(quantity) AS quantity_removed,
       SUM(total_cost_lbp) AS removed_cost_lbp,
@@ -3370,6 +3498,7 @@ export function buildClassifiedCleanupCandidateSql(includeModernLedger = false):
       batch_id,
       product_id,
       archive_year,
+      source_kind,
       remaining_quantity,
       history_representation
   ),`

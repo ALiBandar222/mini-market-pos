@@ -278,17 +278,71 @@ export async function deleteCleanupCandidatesForTest(
     throw new Error('Cleanup attempted to delete an ineligible receipt.')
   }
 
-  // Offer archive representation is not implemented yet.
-  // Fail safely instead of losing offer FIFO history.
+  // Offer corrections remain protected.
+  if (candidates.offer_correction_allocations !== 0 || candidates.offer_correction_lines !== 0) {
+    throw new Error('Offer correction history is not eligible for deletion.')
+  }
 
-  if (
+  const hasOfferHistory =
     candidates.offer_allocations !== 0 ||
-    candidates.offer_correction_allocations !== 0 ||
-    candidates.offer_snapshots !== 0 ||
     candidates.offer_components !== 0 ||
-    candidates.offer_correction_lines !== 0
-  ) {
-    throw new Error('Offer-related deletion requires additional archive support.')
+    candidates.offer_snapshots !== 0
+
+  if (hasOfferHistory) {
+    if (
+      !includeModernLedger ||
+      runState.integrity_results?.modern_ledger_archive_insertion_passed !== true ||
+      runState.integrity_results?.modern_ledger_deletion_passed !== true ||
+      candidates.offer_allocations === 0 ||
+      candidates.offer_components === 0 ||
+      candidates.offer_snapshots === 0
+    ) {
+      throw new Error('Verified offer ledger archival is required before deletion.')
+    }
+
+    const offerVerification = await client.query(
+      `
+    SELECT
+      (
+        SELECT COUNT(*)
+        FROM pg_temp.cleanup_candidate_offer_allocations fo
+        WHERE NOT EXISTS (
+          SELECT 1
+          FROM pg_temp.cleanup_modern_ledger_candidates ml
+          WHERE ml.source_type = 'sale_offer_component_allocation'
+            AND ml.allocation_id = fo.id
+            AND ml.batch_id = fo.batch_id
+        )
+      ) AS unrepresented_allocations,
+      (
+        SELECT COUNT(*)
+        FROM public.product_batch_movements pbm
+        JOIN pg_temp.cleanup_candidate_offer_allocations fo
+          ON fo.id = pbm.source_id
+        WHERE pbm.source_type = 'sale_offer_component_allocation'
+      ) AS remaining_ledger_references,
+      (
+        SELECT COALESCE(SUM(original_record_count), 0)
+        FROM public.archived_batch_movements
+        WHERE cleanup_run_id = $1::bigint
+          AND source_kind = 'offer_sale_allocation'
+          AND movement_type = 'sale'
+          AND history_representation = 'modern_ledger'
+      ) AS archived_offer_allocations
+    `,
+      [runId]
+    )
+
+    const offer = offerVerification.rows[0]
+
+    if (
+      !offer ||
+      Number(offer.unrepresented_allocations) !== 0 ||
+      Number(offer.remaining_ledger_references) !== 0 ||
+      Number(offer.archived_offer_allocations) !== candidates.offer_allocations
+    ) {
+      throw new Error('Offer allocation archive verification failed.')
+    }
   }
 
   // Verify every materialized count before any deletion.
